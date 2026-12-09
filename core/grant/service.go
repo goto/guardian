@@ -42,6 +42,7 @@ type repository interface {
 	GenerateSummary(context.Context, domain.ListGrantsFilter) (*domain.SummaryResult, error)
 	GetByID(context.Context, string) (*domain.Grant, error)
 	Update(context.Context, *domain.Grant) error
+	RollbackRevoke(context.Context, *domain.Grant, time.Time) error
 	Patch(context.Context, domain.GrantUpdate) error
 	BulkUpsert(context.Context, []*domain.Grant) error
 	GetGrantsTotalCount(context.Context, domain.ListGrantsFilter) (int64, error)
@@ -528,8 +529,7 @@ func (s *Service) Revoke(ctx context.Context, id, actor, reason string, opts ...
 		return grant, nil
 	}
 
-	revokedGrant := &domain.Grant{}
-	*revokedGrant = *grant
+	originalGrant := *grant
 	if err := grant.Revoke(actor, reason); err != nil {
 		return nil, err
 	}
@@ -539,8 +539,8 @@ func (s *Service) Revoke(ctx context.Context, id, actor, reason string, opts ...
 
 	if !options.skipRevokeInProvider {
 		if err := s.providerService.RevokeAccess(ctx, *grant); err != nil {
-			if err := s.repo.Update(ctx, grant); err != nil {
-				return nil, fmt.Errorf("failed to rollback grant status: %w", err)
+			if rollbackErr := s.repo.RollbackRevoke(context.WithoutCancel(ctx), &originalGrant, *grant.RevokedAt); rollbackErr != nil {
+				return nil, fmt.Errorf("removing grant in provider: %w, rolling back grant revocation: %w", err, rollbackErr)
 			}
 			return nil, fmt.Errorf("removing grant in provider: %w", err)
 		}

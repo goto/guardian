@@ -109,20 +109,107 @@ func TestRevokeSTSTrustPolicyRole_NoOpWhenPrincipalAbsent(t *testing.T) {
 	result, err := RevokeSTSTrustPolicyRole(role, "acs:ram::5348956882036640:user/nonexistent")
 
 	require.NoError(t, err)
-	policy := parsePolicy(t, result)
-	assert.Len(t, policy.Statement[0].Principal.RAM, 1)
+	assert.Equal(t, doc, result)
 }
 
-func TestRevokeSTSTrustPolicyRole_LastPrincipalResultsInEmptyList(t *testing.T) {
+func TestRevokeSTSTrustPolicyRole_LastPrincipalUsesRoleAccountRoot(t *testing.T) {
 	accountID := "acs:ram::5348956882036640:user/only-user"
-	doc := makePolicyDoc([]string{accountID})
+	doc := `{
+		"Version": "1",
+		"Statement": [{
+			"Action": ["sts:AssumeRole"],
+			"Effect": "Allow",
+			"Principal": {"RAM": "acs:ram::5348956882036640:user/only-user"},
+			"Condition": {"StringEquals": {"sts:ExternalId": "example-id"}}
+		}]
+	}`
+	role := Role{
+		Arn:                      bptr.FromStringNilAble("acs:ram::1234567890123456:role/test-role"),
+		AssumeRolePolicyDocument: bptr.FromStringNilAble(doc),
+	}
+
+	result, err := RevokeSTSTrustPolicyRole(role, accountID)
+
+	require.NoError(t, err)
+	assert.JSONEq(t, `{
+		"Version": "1",
+		"Statement": [{
+			"Action": ["sts:AssumeRole"],
+			"Effect": "Allow",
+			"Principal": {"RAM": ["acs:ram::1234567890123456:root"]},
+			"Condition": {"StringEquals": {"sts:ExternalId": "example-id"}}
+		}]
+	}`, result)
+}
+
+func TestRevokeSTSTrustPolicyRole_PreservesOtherPrincipalsAndStatements(t *testing.T) {
+	accountID := "acs:ram::5348956882036640:user/only-user"
+	doc := `{
+		"Version": "1",
+		"Statement": [
+			{
+				"Action": "sts:AssumeRole",
+				"Effect": "Allow",
+				"Principal": {"RAM": ["acs:ram::5348956882036640:user/only-user"]}
+			},
+			{
+				"Action": "sts:AssumeRole",
+				"Effect": "Allow",
+				"Principal": {
+					"RAM": ["acs:ram::5348956882036640:user/only-user"],
+					"Service": ["ecs.aliyuncs.com"]
+				}
+			},
+			{
+				"Action": "sts:AssumeRole",
+				"Effect": "Deny",
+				"Principal": {"RAM": ["acs:ram::5348956882036640:user/only-user"]}
+			}
+		]
+	}`
 	role := Role{AssumeRolePolicyDocument: bptr.FromStringNilAble(doc)}
 
 	result, err := RevokeSTSTrustPolicyRole(role, accountID)
 
 	require.NoError(t, err)
-	policy := parsePolicy(t, result)
-	assert.Empty(t, policy.Statement[0].Principal.RAM)
+	assert.JSONEq(t, `{
+		"Version": "1",
+		"Statement": [
+			{
+				"Action": "sts:AssumeRole",
+				"Effect": "Allow",
+				"Principal": {"Service": ["ecs.aliyuncs.com"]}
+			},
+			{
+				"Action": "sts:AssumeRole",
+				"Effect": "Deny",
+				"Principal": {"RAM": ["acs:ram::5348956882036640:user/only-user"]}
+			}
+		]
+	}`, result)
+}
+
+func TestRevokeSTSTrustPolicyRole_LastPrincipalRequiresRoleARN(t *testing.T) {
+	accountID := "acs:ram::5348956882036640:user/only-user"
+	doc := makePolicyDoc([]string{accountID})
+	role := Role{AssumeRolePolicyDocument: bptr.FromStringNilAble(doc)}
+
+	_, err := RevokeSTSTrustPolicyRole(role, accountID)
+
+	require.ErrorContains(t, err, "role ARN is required")
+}
+
+func TestRevokeSTSTrustPolicyRole_CannotRevokeOnlyRoot(t *testing.T) {
+	accountID := "acs:ram::1234567890123456:root"
+	doc := makePolicyDoc([]string{accountID})
+	role := Role{
+		Arn:                      bptr.FromStringNilAble("acs:ram::1234567890123456:role/test-role"),
+		AssumeRolePolicyDocument: bptr.FromStringNilAble(doc),
+	}
+
+	_, err := RevokeSTSTrustPolicyRole(role, accountID)
+
+	require.ErrorContains(t, err, "cannot revoke the sole role-account root principal")
 }
 
 func TestRevokeSTSTrustPolicyRole_NilPolicyDocument(t *testing.T) {

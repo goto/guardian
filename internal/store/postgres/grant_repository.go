@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/lib/pq"
 	"gorm.io/gorm"
@@ -235,6 +236,28 @@ func (r *GrantRepository) Update(ctx context.Context, a *domain.Grant) error {
 		*a = *newGrant
 		return nil
 	})
+}
+
+func (r *GrantRepository) RollbackRevoke(ctx context.Context, original *domain.Grant, revokedAt time.Time) error {
+	if original == nil || original.ID == "" {
+		return grant.ErrEmptyIDParam
+	}
+
+	result := r.db.WithContext(ctx).Model(&model.Grant{}).
+		Where("id = ? AND status = ? AND revoked_at = ?", original.ID, domain.GrantStatusInactive, revokedAt).
+		Updates(map[string]any{
+			"status":        original.Status,
+			"revoked_at":    original.RevokedAt,
+			"revoked_by":    original.RevokedBy,
+			"revoke_reason": original.RevokeReason,
+		})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return fmt.Errorf("grant %q no longer matches the revocation being rolled back", original.ID)
+	}
+	return nil
 }
 
 func (r *GrantRepository) Patch(ctx context.Context, g domain.GrantUpdate) error {

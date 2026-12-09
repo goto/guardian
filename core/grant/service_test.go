@@ -315,6 +315,40 @@ func (s *ServiceTestSuite) TestRevoke() {
 		s.mockRepository.AssertExpectations(s.T())
 	})
 
+	s.Run("should roll back a failed provider revoke after cancellation", func() {
+		s.setup()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		original := domain.Grant{ID: id, Status: domain.GrantStatusActive}
+		current := original
+		var revokedAt time.Time
+
+		s.mockRepository.EXPECT().GetByID(ctx, id).Return(&current, nil).Once()
+		s.mockRepository.EXPECT().Update(ctx, &current).
+			Run(func(_ context.Context, g *domain.Grant) {
+				s.Require().NotNil(g.RevokedAt)
+				s.Equal(domain.GrantStatusInactive, g.Status)
+				revokedAt = *g.RevokedAt
+			}).Return(nil).Once()
+		s.mockProviderService.EXPECT().RevokeAccess(ctx, mock.Anything).
+			Run(func(_ context.Context, g domain.Grant) {
+				s.Equal(domain.GrantStatusInactive, g.Status)
+				cancel()
+			}).Return(context.Canceled).Once()
+		s.mockRepository.EXPECT().
+			RollbackRevoke(mock.MatchedBy(func(ctx context.Context) bool { return ctx.Err() == nil }), &original,
+				mock.MatchedBy(func(at time.Time) bool { return at.Equal(revokedAt) })).
+			Return(nil).Once()
+
+		grant, err := s.service.Revoke(ctx, id, actor, reason)
+
+		s.ErrorIs(err, context.Canceled)
+		s.Nil(grant)
+		s.mockRepository.AssertExpectations(s.T())
+		s.mockProviderService.AssertExpectations(s.T())
+	})
+
 	s.Run("should skip revoke in provider and notifications as configured", func() {
 		s.setup()
 

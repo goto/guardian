@@ -362,6 +362,9 @@ func (c *aliCloudRAMClient) RevokeRamRoleAccess(_ context.Context, r domain.Reso
 	if err != nil {
 		return fmt.Errorf("failed to revoke STS trust policy role: %w", err)
 	}
+	if updatedRAMPolicy == *ramRole.AssumeRolePolicyDocument {
+		return nil
+	}
 
 	_, err = c.UpdateRole(r.Name, "revoke sts access for account "+account_id, updatedRAMPolicy, etag)
 	if err != nil {
@@ -517,32 +520,4 @@ func GrantSTSTrustPolicyRole(role Role, account_id string) (string, error) {
 	}
 	updatedRAMPolicy := string(ramPolicyBytes)
 	return updatedRAMPolicy, nil
-}
-
-func RevokeSTSTrustPolicyRole(role Role, account_id string) (string, error) {
-	// Unmarshal the existing policy
-	if role.AssumeRolePolicyDocument == nil {
-		return "", fmt.Errorf("AssumeRolePolicyDocument is nil")
-	}
-	var ramPolicy RAMPolicy
-	if err := json.Unmarshal([]byte(*role.AssumeRolePolicyDocument), &ramPolicy); err != nil {
-		return "", fmt.Errorf("failed to unmarshal existing RAM policy: %w", err)
-	}
-
-	// Find the AssumeRole statement and remove the RAM principal
-	for i, stmt := range ramPolicy.Statement {
-		if stmt.Action == "sts:AssumeRole" {
-			currStatement := &ramPolicy.Statement[i]
-			currStatement.Principal.RAM = slices.DeleteFunc(currStatement.Principal.RAM, func(s string) bool {
-				return s == account_id
-			})
-			break
-		}
-	}
-
-	ramPolicyBytes, err := json.Marshal(ramPolicy)
-	if err != nil {
-		return "", fmt.Errorf("failed to marshal RAM policy: %w", err)
-	}
-	return string(ramPolicyBytes), nil
 }
