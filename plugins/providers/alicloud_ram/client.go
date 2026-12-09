@@ -362,9 +362,6 @@ func (c *aliCloudRAMClient) RevokeRamRoleAccess(_ context.Context, r domain.Reso
 	if err != nil {
 		return fmt.Errorf("failed to revoke STS trust policy role: %w", err)
 	}
-	if updatedRAMPolicy == *ramRole.AssumeRolePolicyDocument {
-		return nil
-	}
 
 	_, err = c.UpdateRole(r.Name, "revoke sts access for account "+account_id, updatedRAMPolicy, etag)
 	if err != nil {

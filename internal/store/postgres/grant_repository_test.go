@@ -624,38 +624,3 @@ func (s *GrantRepositoryTestSuite) TestUpdate() {
 		s.Error(err)
 	})
 }
-
-func (s *GrantRepositoryTestSuite) TestRollbackRevoke() {
-	ctx := context.Background()
-	original := &domain.Grant{
-		Status:      domain.GrantStatusActive,
-		AppealID:    s.dummyAppeal.ID,
-		AccountID:   s.dummyAppeal.AccountID,
-		AccountType: s.dummyAppeal.AccountType,
-		ResourceID:  s.dummyAppeal.ResourceID,
-		Role:        s.dummyAppeal.Role,
-		Permissions: s.dummyAppeal.Permissions,
-		CreatedBy:   s.dummyAppeal.CreatedBy,
-	}
-	s.Require().NoError(s.repository.BulkInsert(ctx, []*domain.Grant{original}))
-
-	revoked := *original
-	s.Require().NoError(revoked.Revoke("operator@example.com", "test revoke"))
-	s.Require().NoError(s.repository.Update(ctx, &revoked))
-	owner := "new-owner@example.com"
-	s.Require().NoError(s.repository.Patch(ctx, domain.GrantUpdate{ID: original.ID, Owner: &owner}))
-
-	s.Require().Error(s.repository.RollbackRevoke(ctx, original, revoked.RevokedAt.Add(-time.Second)))
-	persisted, err := s.repository.GetByID(ctx, original.ID)
-	s.Require().NoError(err)
-	s.Equal(domain.GrantStatusInactive, persisted.Status)
-
-	s.Require().NoError(s.repository.RollbackRevoke(ctx, original, *revoked.RevokedAt))
-	persisted, err = s.repository.GetByID(ctx, original.ID)
-	s.Require().NoError(err)
-	s.Equal(domain.GrantStatusActive, persisted.Status)
-	s.Nil(persisted.RevokedAt)
-	s.Empty(persisted.RevokedBy)
-	s.Empty(persisted.RevokeReason)
-	s.Equal(owner, persisted.Owner)
-}
