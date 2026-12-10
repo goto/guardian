@@ -9,6 +9,10 @@ import (
 )
 
 func RevokeSTSTrustPolicyRole(role Role, accountID string) (string, error) {
+	return revokeSTSTrustPolicyRole(role, accountID, nil)
+}
+
+func revokeSTSTrustPolicyRole(role Role, accountID string, getCallerAccountID func() (string, error)) (string, error) {
 	if role.AssumeRolePolicyDocument == nil {
 		return "", errors.New("AssumeRolePolicyDocument is nil")
 	}
@@ -73,7 +77,7 @@ func RevokeSTSTrustPolicyRole(role Role, accountID string) (string, error) {
 		return *role.AssumeRolePolicyDocument, nil
 	}
 	if len(retained) == 0 {
-		root, err := roleAccountRoot(role)
+		root, err := roleAccountRoot(role, getCallerAccountID)
 		if err != nil {
 			return "", err
 		}
@@ -108,18 +112,29 @@ func allowsAssumeRole(statement map[string]json.RawMessage) bool {
 	return json.Unmarshal(statement["Action"], &actions) == nil && slices.Contains(actions, "sts:AssumeRole")
 }
 
-func roleAccountRoot(role Role) (string, error) {
-	if role.Arn == nil {
+func roleAccountRoot(role Role, getCallerAccountID func() (string, error)) (string, error) {
+	var accountID string
+	switch {
+	case role.Arn != nil && *role.Arn != "":
+		arn, err := parseAliCloudARN(*role.Arn)
+		if err != nil || arn.Prefix != "acs" || arn.Service != "ram" || arn.Region != "" ||
+			arn.ResourceType != "role" || arn.ResourceName == "" {
+			return "", errors.New("invalid RAM role ARN for last-principal revocation")
+		}
+		accountID = arn.AccountID
+	case getCallerAccountID != nil:
+		// RAM reads and updates the role by name in the effective caller's account.
+		var err error
+		accountID, err = getCallerAccountID()
+		if err != nil {
+			return "", fmt.Errorf("resolving the role account for last-principal revocation: %w", err)
+		}
+	default:
 		return "", errors.New("role ARN is required when removing the last trust principal")
 	}
-	arn, err := parseAliCloudARN(*role.Arn)
-	if err != nil || arn.Prefix != "acs" || arn.Service != "ram" || arn.Region != "" ||
-		arn.ResourceType != "role" || arn.ResourceName == "" {
-		return "", errors.New("invalid RAM role ARN for last-principal revocation")
+	account, err := strconv.ParseUint(accountID, 10, 64)
+	if err != nil || account == 0 || strconv.FormatUint(account, 10) != accountID {
+		return "", errors.New("invalid RAM role owner account for last-principal revocation")
 	}
-	account, err := strconv.ParseUint(arn.AccountID, 10, 64)
-	if err != nil || account == 0 || strconv.FormatUint(account, 10) != arn.AccountID {
-		return "", errors.New("invalid role account in RAM role ARN")
-	}
-	return "acs:ram::" + arn.AccountID + ":root", nil
+	return "acs:ram::" + accountID + ":root", nil
 }

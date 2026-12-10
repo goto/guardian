@@ -2,6 +2,7 @@ package alicloud_ram
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/bearaujus/bptr"
@@ -94,7 +95,10 @@ func TestRevokeSTSTrustPolicyRole_RemovesPrincipal(t *testing.T) {
 	doc := makePolicyDoc([]string{"acs:ram::5348956882036640:user/other-user", accountID})
 	role := Role{AssumeRolePolicyDocument: bptr.FromStringNilAble(doc)}
 
-	result, err := RevokeSTSTrustPolicyRole(role, accountID)
+	result, err := revokeSTSTrustPolicyRole(role, accountID, func() (string, error) {
+		t.Fatal("caller lookup is unnecessary while another principal remains")
+		return "", nil
+	})
 
 	require.NoError(t, err)
 	policy := parsePolicy(t, result)
@@ -128,7 +132,10 @@ func TestRevokeSTSTrustPolicyRole_LastPrincipalUsesRoleAccountRoot(t *testing.T)
 		AssumeRolePolicyDocument: bptr.FromStringNilAble(doc),
 	}
 
-	result, err := RevokeSTSTrustPolicyRole(role, accountID)
+	result, err := revokeSTSTrustPolicyRole(role, accountID, func() (string, error) {
+		t.Fatal("caller lookup is unnecessary when the role ARN is present")
+		return "", nil
+	})
 
 	require.NoError(t, err)
 	assert.JSONEq(t, `{
@@ -197,6 +204,47 @@ func TestRevokeSTSTrustPolicyRole_LastPrincipalRequiresRoleARN(t *testing.T) {
 	_, err := RevokeSTSTrustPolicyRole(role, accountID)
 
 	require.ErrorContains(t, err, "role ARN is required")
+}
+
+func TestRevokeSTSTrustPolicyRole_LastPrincipalUsesSTSAccountWhenRoleARNMissing(t *testing.T) {
+	accountID := "acs:ram::5348956882036640:user/only-user"
+	doc := makePolicyDoc([]string{accountID})
+	role := Role{AssumeRolePolicyDocument: &doc}
+
+	result, err := revokeSTSTrustPolicyRole(role, accountID, func() (string, error) {
+		return "1234567890123456", nil
+	})
+
+	require.NoError(t, err)
+	assert.JSONEq(t, makePolicyDoc([]string{"acs:ram::1234567890123456:root"}), result)
+}
+
+func TestRevokeSTSTrustPolicyRole_STSAccountLookupFailure(t *testing.T) {
+	accountID := "acs:ram::5348956882036640:user/only-user"
+	doc := makePolicyDoc([]string{accountID})
+	role := Role{AssumeRolePolicyDocument: &doc}
+	callerLookupError := errors.New("STS unavailable")
+
+	result, err := revokeSTSTrustPolicyRole(role, accountID, func() (string, error) {
+		return "", callerLookupError
+	})
+
+	require.ErrorIs(t, err, callerLookupError)
+	assert.Empty(t, result)
+}
+
+func TestRevokeSTSTrustPolicyRole_EmptySTSAccount(t *testing.T) {
+	accountID := "acs:ram::5348956882036640:user/only-user"
+	doc := makePolicyDoc([]string{accountID})
+	emptyARN := ""
+	role := Role{Arn: &emptyARN, AssumeRolePolicyDocument: &doc}
+
+	result, err := revokeSTSTrustPolicyRole(role, accountID, func() (string, error) {
+		return "", nil
+	})
+
+	require.ErrorContains(t, err, "invalid RAM role owner account")
+	assert.Empty(t, result)
 }
 
 func TestRevokeSTSTrustPolicyRole_CannotRevokeOnlyRoot(t *testing.T) {

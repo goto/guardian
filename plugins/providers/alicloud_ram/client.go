@@ -12,6 +12,7 @@ import (
 	openapi "github.com/alibabacloud-go/darabonba-openapi/v2/client"
 	ram "github.com/alibabacloud-go/ram-20150501/v2/client"
 	ram20150501 "github.com/alibabacloud-go/ram-20150501/v2/client"
+	sts "github.com/alibabacloud-go/sts-20150401/v2/client"
 	utils "github.com/alibabacloud-go/tea-utils/v2/service"
 	"github.com/aliyun/credentials-go/credentials"
 	"github.com/bearaujus/bptr"
@@ -344,7 +345,7 @@ func (c *aliCloudRAMClient) GrantRamRoleAccess(_ context.Context, r domain.Resou
 	return nil
 }
 
-func (c *aliCloudRAMClient) RevokeRamRoleAccess(_ context.Context, r domain.Resource, account_id, role string) error {
+func (c *aliCloudRAMClient) RevokeRamRoleAccess(ctx context.Context, r domain.Resource, account_id, role string) error {
 	if role != "STSTrustPolicy" {
 		return nil
 	}
@@ -358,7 +359,9 @@ func (c *aliCloudRAMClient) RevokeRamRoleAccess(_ context.Context, r domain.Reso
 		return fmt.Errorf("failed to get RAM role: %w", err)
 	}
 
-	updatedRAMPolicy, err := RevokeSTSTrustPolicyRole(*ramRole, account_id)
+	updatedRAMPolicy, err := revokeSTSTrustPolicyRole(*ramRole, account_id, func() (string, error) {
+		return c.getCallerAccountID(ctx)
+	})
 	if err != nil {
 		return fmt.Errorf("failed to revoke STS trust policy role: %w", err)
 	}
@@ -369,6 +372,35 @@ func (c *aliCloudRAMClient) RevokeRamRoleAccess(_ context.Context, r domain.Reso
 	}
 
 	return nil
+}
+
+func (c *aliCloudRAMClient) getCallerAccountID(ctx context.Context) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	credential, err := c.buildCredential()
+	if err != nil {
+		return "", err
+	}
+	config := &openapi.Config{
+		Credential: credential,
+		RegionId:   bptr.FromStringNilAble(c.regionId),
+	}
+	if c.regionId == "" {
+		config.Endpoint = bptr.FromStringNilAble("sts.aliyuncs.com")
+	}
+	client, err := sts.NewClient(config)
+	if err != nil {
+		return "", fmt.Errorf("creating STS client: %w", err)
+	}
+	response, err := client.GetCallerIdentity()
+	if err != nil {
+		return "", fmt.Errorf("getting STS caller identity: %w", err)
+	}
+	if response == nil || response.Body == nil {
+		return "", errors.New("STS returned no caller identity")
+	}
+	return bptr.ToStringSafe(response.Body.AccountId), nil
 }
 
 // newRequestClient creates a new RAM client instance for each request.
