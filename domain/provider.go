@@ -50,8 +50,9 @@ func (r Role) GetOrderedPermissions() []string {
 
 // PolicyConfig is the configuration that defines which policy is being used in the provider
 type PolicyConfig struct {
-	ID      string `json:"id" yaml:"id" validate:"required"`
-	Version int    `json:"version" yaml:"version" validate:"required"`
+	ID string `json:"id" yaml:"id" validate:"required"`
+	// A zero or omitted version selects the latest version of the named policy.
+	Version int `json:"version" yaml:"version" validate:"gte=0"`
 }
 
 // ResourceConfig is the configuration for a resource type within a provider

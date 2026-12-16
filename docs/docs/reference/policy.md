@@ -147,7 +147,11 @@ requirements:
 | `appeals[].role` | `string` | Role/permission to be assigned to the `account_id` of the current appeal to access the resource specified in the `resource` selector field | YES |
 | `appeals[].policy` | `object` | Policy selector to be used for overriding the original policy linked to the resource specified in the `resource` selector field | NO |
 | `appeals[].policy.id` | `string` | Policy identifier | YES |
-| `appeals[].policy.version` | `uint` | Policy version identifier. Used together with `appeals[].policy.id` to reference to a policy | YES |
+| `appeals[].policy.version` | `uint` | Use a positive value to pin the named policy. Omit it or set it to `0` for the latest version. | NO |
+
+Guardian records the resolved policy version when it creates the additional
+appeal. An appeal with no named policy uses the target resource's policy
+configuration.
 
 ### `Expression`
 

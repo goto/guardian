@@ -257,8 +257,8 @@ func (r *ResourceRepository) BulkUpsert(ctx context.Context, resources []*domain
 	return r.SyncCatalog(ctx, resources, nil)
 }
 
-// SyncCatalog commits both sets together. Static resources have a narrower
-// write contract: details edited by Dex or the resource API belong to that row.
+// SyncCatalog commits discovered and declared resources together. Static
+// catalog updates preserve details written through the resource API.
 func (r *ResourceRepository) SyncCatalog(ctx context.Context, discovered, declared []*domain.Resource) error {
 	if len(discovered)+len(declared) == 0 {
 		return nil

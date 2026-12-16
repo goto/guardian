@@ -226,23 +226,19 @@ func (s *Service) Create(ctx context.Context, appeals []*domain.Appeal, opts ...
 	for _, opt := range opts {
 		opt(createAppealOpts)
 	}
-	isAdditionalAppealCreation := createAppealOpts.IsAdditionalAppeal
+	hasNamedRequirementPolicy := func(a *domain.Appeal) bool {
+		return createAppealOpts.IsAdditionalAppeal && a.PolicyID != ""
+	}
 
 	resourceIDs := []string{}
 	accountIDs := []string{}
-	// Load the full policies table only when at least one appeal cannot resolve its
-	// policy directly. Appeals that already carry an explicit (PolicyID, PolicyVersion)
-	// -- e.g. dex package-approval fan-out -- resolve via policyService.GetOne (cached),
-	// so a fully-explicit additional-appeal batch skips the expensive full-table load.
-	// Normal creation and empty batches keep the existing behavior (load the map).
-	needPoliciesMap := true
-	if isAdditionalAppealCreation && len(appeals) > 0 {
-		needPoliciesMap = false
-	}
+	// Named additional-appeal policies resolve directly via GetOne. A zero
+	// version selects the latest. Normal creation uses the provider policies.
+	needPoliciesMap := len(appeals) == 0
 	for _, a := range appeals {
 		resourceIDs = append(resourceIDs, a.ResourceID)
 		accountIDs = append(accountIDs, a.AccountID)
-		if a.PolicyID == "" || a.PolicyVersion == 0 {
+		if !hasNamedRequirementPolicy(a) {
 			needPoliciesMap = true
 		}
 	}
@@ -321,9 +317,7 @@ func (s *Service) Create(ctx context.Context, appeals []*domain.Appeal, opts ...
 		}
 
 		var policy *domain.Policy
-		if isAdditionalAppealCreation && appeal.PolicyID != "" && appeal.PolicyVersion != 0 {
-			// Explicit (id, version) resolves directly via GetOne (cached, immutable),
-			// so we avoid loading the entire policies table for fan-out batches.
+		if hasNamedRequirementPolicy(appeal) {
 			policy, err = s.policyService.GetOne(ctx, appeal.PolicyID, appeal.PolicyVersion)
 			if err != nil {
 				return fmt.Errorf("getting policy %q version %d: %w", appeal.PolicyID, appeal.PolicyVersion, err)
