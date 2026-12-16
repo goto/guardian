@@ -12,7 +12,7 @@ func SubsliceExists(slice, subslice []string) (bool, int) {
 	}
 
 	// looking for a subslice
-	for i := 0; i < len(slice); i++ {
+	for i := 0; i <= len(slice)-len(subslice); i++ {
 		if slice[i] == subslice[0] {
 			found := true
 			for j := 1; j < len(subslice); j++ {

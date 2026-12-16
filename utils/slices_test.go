@@ -85,6 +85,12 @@ func TestSubsliceExists(t *testing.T) {
 			[]string{"a"},
 			false, 0,
 		},
+		{
+			// `slice` ends in the middle of a match
+			[]string{"a", "b", "c", "d"},
+			[]string{"d", "e"},
+			false, 0,
+		},
 	}
 
 	for _, tc := range testCases {

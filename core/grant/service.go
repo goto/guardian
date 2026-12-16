@@ -1055,7 +1055,7 @@ func reduceGrantsByProviderRole(rc domain.ResourceConfig, grants []*domain.Grant
 				// delete combined grants
 				delete(grantsGroupedByPermission, p)
 			}
-			allGrantPermissions = append(allGrantPermissions[:headIndex], allGrantPermissions[headIndex+1:]...)
+			allGrantPermissions = append(allGrantPermissions[:headIndex], allGrantPermissions[headIndex+len(rolePermissions):]...)
 		}
 	}
 
