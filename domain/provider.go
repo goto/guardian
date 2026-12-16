@@ -56,10 +56,18 @@ type PolicyConfig struct {
 
 // ResourceConfig is the configuration for a resource type within a provider
 type ResourceConfig struct {
-	Type   string        `json:"type" yaml:"type" validate:"required"`
-	Filter string        `json:"filter" yaml:"filter"`
-	Policy *PolicyConfig `json:"policy" yaml:"policy"`
-	Roles  []*Role       `json:"roles" yaml:"roles" validate:"required"`
+	Type            string                 `json:"type" yaml:"type" validate:"required"`
+	Filter          string                 `json:"filter" yaml:"filter"`
+	Policy          *PolicyConfig          `json:"policy" yaml:"policy"`
+	Roles           []*Role                `json:"roles" yaml:"roles" validate:"required"`
+	StaticResources []StaticResourceConfig `json:"static_resources,omitempty" yaml:"static_resources,omitempty"`
+}
+
+// StaticResourceConfig declares a catalog entry. The provider and resource type
+// come from the enclosing configuration; the URN identifies the entry on reapply.
+type StaticResourceConfig struct {
+	URN  string `json:"urn" yaml:"urn"`
+	Name string `json:"name" yaml:"name"`
 }
 
 // AppealConfig is the policy configuration of the appeal

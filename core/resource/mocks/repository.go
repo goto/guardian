@@ -385,6 +385,54 @@ func (_c *Repository_GetResourcesTotalCount_Call) RunAndReturn(run func(context.
 	return _c
 }
 
+// SyncCatalog provides a mock function with given fields: ctx, discovered, declared
+func (_m *Repository) SyncCatalog(ctx context.Context, discovered []*domain.Resource, declared []*domain.Resource) error {
+	ret := _m.Called(ctx, discovered, declared)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SyncCatalog")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(context.Context, []*domain.Resource, []*domain.Resource) error); ok {
+		r0 = rf(ctx, discovered, declared)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
+// Repository_SyncCatalog_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SyncCatalog'
+type Repository_SyncCatalog_Call struct {
+	*mock.Call
+}
+
+// SyncCatalog is a helper method to define mock.On call
+//   - ctx context.Context
+//   - discovered []*domain.Resource
+//   - declared []*domain.Resource
+func (_e *Repository_Expecter) SyncCatalog(ctx interface{}, discovered interface{}, declared interface{}) *Repository_SyncCatalog_Call {
+	return &Repository_SyncCatalog_Call{Call: _e.mock.On("SyncCatalog", ctx, discovered, declared)}
+}
+
+func (_c *Repository_SyncCatalog_Call) Run(run func(ctx context.Context, discovered []*domain.Resource, declared []*domain.Resource)) *Repository_SyncCatalog_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].([]*domain.Resource), args[2].([]*domain.Resource))
+	})
+	return _c
+}
+
+func (_c *Repository_SyncCatalog_Call) Return(_a0 error) *Repository_SyncCatalog_Call {
+	_c.Call.Return(_a0)
+	return _c
+}
+
+func (_c *Repository_SyncCatalog_Call) RunAndReturn(run func(context.Context, []*domain.Resource, []*domain.Resource) error) *Repository_SyncCatalog_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Update provides a mock function with given fields: _a0, _a1
 func (_m *Repository) Update(_a0 context.Context, _a1 *domain.Resource) error {
 	ret := _m.Called(_a0, _a1)

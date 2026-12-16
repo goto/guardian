@@ -70,6 +70,32 @@ updated_at: "2022-10-26T07:41:52.676004Z"
 | `policy`  | `object(id: string, version: int)` | Approval policy config that want to be applied to this resource config. Example: `id: approval_policy_x, version: 1`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Yes      |
 | `roles[]` | [`object(Role)`](provider.md#role) | List of resource permissions mapping                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Yes      |
 
+#### Static resource catalog
+
+Set `resources[].static_resources` to supply the catalog for that resource type.
+Each entry has a stable `urn` and a display `name`. Static sync leaves resource
+`details` under the control of the resource API or owning service.
+For types that require details at creation, the declaration can adopt a resource
+already created through the provider's normal workflow.
+A provider may declare several entries and keep discovery for its
+other resource types. Custom HTTP requires grant and revoke routes for a static
+type and uses the declared entries for its inventory.
+
+```yaml
+resources:
+  - type: workspace
+    static_resources:
+      - urn: workspace:shared
+        name: Shared workspace
+      - urn: workspace:training
+        name: Training workspace
+```
+
+Sync matches each entry by provider, resource type, and URN. Reapplying a
+declaration updates the existing catalog row and preserves its ID. Catalog
+creation grants no access. While a type is statically managed, removing one
+entry from its list leaves the existing row and grants in place.
+
 ### `Role`
 
 | Field | Type | Description | Required | 

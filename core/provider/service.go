@@ -98,6 +98,7 @@ type resourceService interface {
 	GetOne(context.Context, string) (*domain.Resource, error)
 	Find(context.Context, domain.ListResourcesFilter) ([]*domain.Resource, error)
 	BulkUpsert(context.Context, []*domain.Resource) error
+	SyncCatalog(ctx context.Context, discovered, declared []*domain.Resource) error
 	BatchDelete(context.Context, []string) error
 }
 
@@ -165,6 +166,9 @@ func (s *Service) Create(ctx context.Context, p *domain.Provider) error {
 		}
 	}
 
+	if err := s.validateStaticCatalog(ctx, p, c); err != nil {
+		return err
+	}
 	if err := c.CreateConfig(p.Config); err != nil {
 		return err
 	}
@@ -246,6 +250,9 @@ func (s *Service) Update(ctx context.Context, p *domain.Provider) error {
 		}
 	}
 
+	if err := s.validateStaticCatalog(ctx, p, c); err != nil {
+		return err
+	}
 	if err := c.CreateConfig(p.Config); err != nil {
 		return err
 	}
@@ -737,32 +744,87 @@ func (s *Service) syncResources(ctx context.Context, p *domain.Provider) ([]*dom
 	if err != nil {
 		return nil, 0, err
 	}
+	catalog, err := configuredStaticResources(ctx, p, c)
+	if err != nil {
+		return nil, 0, err
+	}
+	staticCount := len(catalog)
+	config := p.Config
+	staticTypes := make(map[string]bool)
+	if staticCount > 0 {
+		discovery := *config
+		discovery.Resources = nil
+		for _, rc := range config.Resources {
+			if len(rc.StaticResources) > 0 {
+				staticTypes[rc.Type] = true
+			} else {
+				discovery.Resources = append(discovery.Resources, rc)
+			}
+		}
+		config = &discovery
+	}
+	var changes []*domain.Resource
+	fetched := 0
+	if rf, ok := c.(resourceFetcher); ok && (staticCount == 0 || len(config.Resources) > 0) {
+		discovered, err := rf.GetResources(ctx, config)
+		if err != nil {
+			return nil, 0, fmt.Errorf("error fetching resources for %v: %w", p.ID, err)
+		}
+		if staticCount > 0 {
+			discovered = excludeStaticTypes(discovered, staticTypes)
+		}
+		changes, err = s.discoveryChanges(ctx, config, existingResources, discovered, staticTypes)
+		if err != nil {
+			return nil, 0, err
+		}
+		fetched = len(discovered)
+	}
+	var staticChanges []*domain.Resource
+	if staticCount > 0 {
+		staticChanges, err = catalog.changes(ctx, c, existingResources)
+		if err != nil {
+			return nil, 0, err
+		}
+	}
+	if len(changes)+len(staticChanges) == 0 {
+		return []*domain.Resource{}, 0, nil
+	}
+	if !isDryRun(ctx) {
+		if len(staticChanges) > 0 {
+			err = s.resourceService.SyncCatalog(ctx, changes, staticChanges)
+		} else {
+			err = s.resourceService.BulkUpsert(ctx, changes)
+		}
+		if err != nil {
+			return nil, 0, fmt.Errorf("failed to upsert resources to db: %w", err)
+		}
+	}
+	changes = append(changes, staticChanges...)
+	if !isDryRun(ctx) {
+		s.logger.Info(ctx, "resources synced", "provider_urn", p.URN, "synced_count", getflattenedCount(changes))
+	}
+	return changes, fetched + staticCount, nil
+}
+
+func (s *Service) discoveryChanges(ctx context.Context, config *domain.ProviderConfig, existingResources, discovered []*domain.Resource, staticTypes map[string]bool) ([]*domain.Resource, error) {
 	mapExistingResources := make(map[string]*domain.Resource, len(existingResources))
 	for _, existing := range existingResources {
-		mapExistingResources[existing.GlobalURN] = existing
-	}
-
-	rf, ok := c.(resourceFetcher)
-	if !ok { // skip if provider plugin doesn't support resources sync
-		return nil, 0, nil
-	}
-
-	newResourcesWithChildren, err := rf.GetResources(ctx, p.Config)
-	if err != nil {
-		return nil, 0, fmt.Errorf("error fetching resources for %v: %w", p.ID, err)
+		if !staticTypes[existing.Type] {
+			mapExistingResources[existing.GlobalURN] = existing
+		}
 	}
 	resourceTypeFilterMap := make(map[string]string)
-	for _, rc := range p.Config.Resources {
+	for _, rc := range config.Resources {
 		if len(rc.Filter) > 0 {
 			resourceTypeFilterMap[rc.Type] = rc.Filter
 		}
 	}
 	filteredResources := make([]*domain.Resource, 0)
-	for _, r := range newResourcesWithChildren {
+	for _, r := range discovered {
 		if filterExpression, ok := resourceTypeFilterMap[r.Type]; ok {
 			v, err := evaluator.Expression(filterExpression).EvaluateWithStruct(r)
 			if err != nil {
-				return nil, 0, err
+				return nil, err
 			}
 			if !reflect.ValueOf(v).IsZero() {
 				filteredResources = append(filteredResources, r)
@@ -774,7 +836,7 @@ func (s *Service) syncResources(ctx context.Context, p *domain.Provider) ([]*dom
 
 	newAndUpdatedResources := s.compareResources(ctx, mapExistingResources, filteredResources)
 	if len(newAndUpdatedResources) == 0 {
-		return []*domain.Resource{}, 0, nil
+		return nil, nil
 	}
 	for _, deletedResource := range mapExistingResources {
 		deletedResource.IsDeleted = true
@@ -782,15 +844,7 @@ func (s *Service) syncResources(ctx context.Context, p *domain.Provider) ([]*dom
 		s.logger.Info(ctx, "resource deleted", "resource", deletedResource.GlobalURN)
 	}
 
-	dryRun := isDryRun(ctx)
-	if !dryRun {
-		if err := s.resourceService.BulkUpsert(ctx, newAndUpdatedResources); err != nil {
-			return nil, 0, fmt.Errorf("failed to upsert resources to db: %w", err)
-		}
-		s.logger.Info(ctx, "resources synced", "provider_urn", p.URN, "synced_count", len(newAndUpdatedResources))
-	}
-
-	return newAndUpdatedResources, len(newResourcesWithChildren), nil
+	return newAndUpdatedResources, nil
 }
 
 func (s *Service) compareResources(ctx context.Context, existingResources map[string]*domain.Resource, newResources []*domain.Resource) []*domain.Resource {

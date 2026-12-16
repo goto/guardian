@@ -24,6 +24,7 @@ type repository interface {
 	GetOne(ctx context.Context, id string) (*domain.Resource, error)
 	Create(context.Context, *domain.Resource) error
 	BulkUpsert(context.Context, []*domain.Resource) error
+	SyncCatalog(ctx context.Context, discovered, declared []*domain.Resource) error
 	Update(context.Context, *domain.Resource) error
 	Delete(ctx context.Context, id string) error
 	BatchDelete(context.Context, []string) error
@@ -102,14 +103,26 @@ func (s *Service) BulkUpsert(ctx context.Context, resources []*domain.Resource) 
 		return err
 	}
 
+	s.auditUpsert(ctx, resources)
+	return nil
+}
+
+// SyncCatalog writes discovered inventory and static names in one transaction.
+func (s *Service) SyncCatalog(ctx context.Context, discovered, declared []*domain.Resource) error {
+	if err := s.repo.SyncCatalog(ctx, discovered, declared); err != nil {
+		return err
+	}
+	s.auditUpsert(ctx, append(discovered, declared...))
+	return nil
+}
+
+func (s *Service) auditUpsert(ctx context.Context, resources []*domain.Resource) {
 	go func() {
 		ctx := context.WithoutCancel(ctx)
 		if err := s.auditLogger.Log(ctx, AuditKeyResoruceBulkUpsert, resources); err != nil {
 			s.logger.Error(ctx, "failed to record audit log", "error", err)
 		}
 	}()
-
-	return nil
 }
 
 // Update updates only details and labels of a resource by ID

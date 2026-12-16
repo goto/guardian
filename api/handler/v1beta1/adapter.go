@@ -76,11 +76,16 @@ func (a *adapter) FromProviderConfigProto(pc *guardianv1beta1.ProviderConfig) *d
 				roles = append(roles, role)
 			}
 
+			var staticResources []domain.StaticResourceConfig
+			for _, item := range r.GetStaticResources() {
+				staticResources = append(staticResources, domain.StaticResourceConfig{URN: item.GetUrn(), Name: item.GetName()})
+			}
 			resources = append(resources, &domain.ResourceConfig{
-				Type:   r.GetType(),
-				Filter: r.GetFilter(),
-				Policy: a.fromPolicyConfigProto(r.GetPolicy()),
-				Roles:  roles,
+				Type:            r.GetType(),
+				StaticResources: staticResources,
+				Filter:          r.GetFilter(),
+				Policy:          a.fromPolicyConfigProto(r.GetPolicy()),
+				Roles:           roles,
 			})
 		}
 		providerConfig.Resources = resources
@@ -176,10 +181,15 @@ func (a *adapter) ToProviderConfigProto(pc *domain.ProviderConfig) (*guardianv1b
 				roles = append(roles, roleProto)
 			}
 
+			var staticResources []*guardianv1beta1.ProviderConfig_ResourceConfig_StaticResource
+			for _, item := range rc.StaticResources {
+				staticResources = append(staticResources, &guardianv1beta1.ProviderConfig_ResourceConfig_StaticResource{Urn: item.URN, Name: item.Name})
+			}
 			resources = append(resources, &guardianv1beta1.ProviderConfig_ResourceConfig{
-				Type:   rc.Type,
-				Policy: a.toPolicyConfigProto(rc.Policy),
-				Roles:  roles,
+				Type:            rc.Type,
+				StaticResources: staticResources,
+				Policy:          a.toPolicyConfigProto(rc.Policy),
+				Roles:           roles,
 			})
 		}
 		providerConfigProto.Resources = resources
