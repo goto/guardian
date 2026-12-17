@@ -78,7 +78,11 @@ func (a *adapter) FromProviderConfigProto(pc *guardianv1beta1.ProviderConfig) *d
 
 			var staticResources []domain.StaticResourceConfig
 			for _, item := range r.GetStaticResources() {
-				staticResources = append(staticResources, domain.StaticResourceConfig{URN: item.GetUrn(), Name: item.GetName()})
+				entry := domain.StaticResourceConfig{URN: item.GetUrn(), Name: item.GetName()}
+				if item.GetDetails() != nil {
+					entry.Details = item.GetDetails().AsMap()
+				}
+				staticResources = append(staticResources, entry)
 			}
 			resources = append(resources, &domain.ResourceConfig{
 				Type:            r.GetType(),
@@ -183,7 +187,15 @@ func (a *adapter) ToProviderConfigProto(pc *domain.ProviderConfig) (*guardianv1b
 
 			var staticResources []*guardianv1beta1.ProviderConfig_ResourceConfig_StaticResource
 			for _, item := range rc.StaticResources {
-				staticResources = append(staticResources, &guardianv1beta1.ProviderConfig_ResourceConfig_StaticResource{Urn: item.URN, Name: item.Name})
+				entry := &guardianv1beta1.ProviderConfig_ResourceConfig_StaticResource{Urn: item.URN, Name: item.Name}
+				if len(item.Details) > 0 {
+					details, err := structpb.NewStruct(item.Details)
+					if err != nil {
+						return nil, fmt.Errorf("static resource %q details: %w", item.URN, err)
+					}
+					entry.Details = details
+				}
+				staticResources = append(staticResources, entry)
 			}
 			resources = append(resources, &guardianv1beta1.ProviderConfig_ResourceConfig{
 				Type:            rc.Type,

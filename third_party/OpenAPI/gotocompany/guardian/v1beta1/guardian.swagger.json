@@ -5514,6 +5514,9 @@
         },
         "name": {
           "type": "string"
+        },
+        "details": {
+          "type": "object"
         }
       }
     },

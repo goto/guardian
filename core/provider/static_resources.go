@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/goto/guardian/core/resource"
 	"github.com/goto/guardian/domain"
 	"github.com/goto/guardian/utils"
 )
@@ -36,10 +37,13 @@ func configuredStaticResources(ctx context.Context, p *domain.Provider, client C
 		for _, entry := range rc.StaticResources {
 			r := &domain.Resource{
 				ProviderType: p.Type, ProviderURN: p.URN, Type: rc.Type,
-				URN: entry.URN, Name: entry.Name,
+				URN: entry.URN, Name: entry.Name, Details: entry.Details,
 			}
 			if strings.TrimSpace(r.Type) == "" || strings.TrimSpace(r.URN) == "" || strings.TrimSpace(r.Name) == "" {
 				return nil, fmt.Errorf("%w: static resource type, urn and name are required", ErrInvalidProviderConfig)
+			}
+			if _, reserved := r.Details[resource.ReservedDetailsKeyMetadata]; reserved {
+				return nil, fmt.Errorf("%w: static resource %s/%s contains reserved metadata", ErrInvalidProviderConfig, r.Type, r.URN)
 			}
 			key := staticResourceKey{r.Type, r.URN}
 			if seen[key] {
@@ -49,7 +53,6 @@ func configuredStaticResources(ctx context.Context, p *domain.Provider, client C
 				if err := validator.ValidateResourceIdentifiers(ctx, r); err != nil {
 					return nil, fmt.Errorf("%w: static resource %s/%s: %w", ErrInvalidProviderConfig, r.Type, r.URN, err)
 				}
-
 			}
 			if r.GlobalURN == "" {
 				r.GlobalURN = utils.GetGlobalURN(p.Type, p.URN, rc.Type, r.URN)
@@ -79,8 +82,7 @@ func excludeStaticTypes(resources []*domain.Resource, staticTypes map[string]boo
 	return discovered
 }
 
-// Check creation-time requirements for new rows. Existing resources can be
-// adopted by identity without resubmitting their externally managed details.
+// Validate new rows and changes to existing resource details.
 func (s *Service) validateStaticCatalog(ctx context.Context, p *domain.Provider, c Client) error {
 	catalog, err := configuredStaticResources(ctx, p, c)
 	if err != nil || len(catalog) == 0 {
@@ -103,17 +105,24 @@ func (catalog staticCatalog) changes(ctx context.Context, c Client, existing []*
 	var changed []*domain.Resource
 	for _, entry := range catalog {
 		row := rows[staticResourceKey{entry.Type, entry.URN}]
+		candidate := entry
 		if row != nil {
 			entry.ID = row.ID
 			if row.GlobalURN != "" {
 				entry.GlobalURN = row.GlobalURN
 			}
-			if row.Name == entry.Name && row.GlobalURN == entry.GlobalURN {
+			next := *row
+			next.Name = entry.Name
+			next.GlobalURN = entry.GlobalURN
+			next.Details = domain.PatchResourceDetails(row.Details, entry.Details)
+			if updated, _ := compareResource(*row, next); !updated {
 				continue
 			}
-		} else if hasValidator {
-			if err := validator.ValidateResourceDetails(ctx, entry); err != nil {
-				return nil, fmt.Errorf("%w: new static resource %s/%s: %w", ErrInvalidProviderConfig, entry.Type, entry.URN, err)
+			candidate = &next
+		}
+		if hasValidator && (row == nil || len(entry.Details) > 0) {
+			if err := validator.ValidateResourceDetails(ctx, candidate); err != nil {
+				return nil, fmt.Errorf("%w: static resource %s/%s details: %w", ErrInvalidProviderConfig, entry.Type, entry.URN, err)
 			}
 		}
 		changed = append(changed, entry)

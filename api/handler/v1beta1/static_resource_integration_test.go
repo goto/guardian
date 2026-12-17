@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 type staticResourceTestAudit struct{}
@@ -67,7 +69,7 @@ func TestStaticResourceCatalogWithPostgres(t *testing.T) {
 	    "portal_user":{"api":{"grant":{"method":"POST","path":"/users"},"revoke":{"method":"DELETE","path":"/users"}}}
 	  }},
 	  "resources":[{"type":"group"},{"type":"portal_user","static_resources":[
-	    {"urn":"portal_user:shared","name":"Membership"},
+	    {"urn":"portal_user:shared","name":"Membership","details":{"tier":"test","owners":{"primary":"ops"}}},
 	    {"urn":"portal_user:second","name":"Second"}
 	  ]}]
 	}`, source.URL)), &cfg))
@@ -80,6 +82,7 @@ func TestStaticResourceCatalogWithPostgres(t *testing.T) {
 	declarations := read.GetProvider().GetConfig().GetResources()[1].GetStaticResources()
 	require.Len(t, declarations, 2)
 	require.Equal(t, "portal_user:shared", declarations[0].GetUrn())
+	require.Equal(t, "test", declarations[0].GetDetails().AsMap()["tier"])
 
 	filter := domain.ListResourcesFilter{ProviderType: cfg.Type, ProviderURN: cfg.Urn}
 	var sharedID string
@@ -96,10 +99,15 @@ func TestStaticResourceCatalogWithPostgres(t *testing.T) {
 		return sharedID != ""
 	}, 5*time.Second, 20*time.Millisecond)
 
-	externalDetails := map[string]interface{}{"region": "shared", "owners": map[string]interface{}{"primary": "ops"}}
+	initial, err := resources.GetOne(ctx, sharedID)
+	require.NoError(t, err)
+	require.Equal(t, map[string]interface{}{"tier": "test", "owners": map[string]interface{}{"primary": "ops"}}, initial.Details)
+
+	externalDetails := map[string]interface{}{"tier": "external", "region": "shared", "owners": map[string]interface{}{"primary": "ops", "backup": "oncall"}, "settings": map[string]interface{}{"mode": "legacy"}}
 	require.NoError(t, resources.Update(ctx, &domain.Resource{ID: sharedID, Details: externalDetails}))
 
 	cfg.Resources[1].StaticResources[0].Name = "Updated membership"
+	cfg.Resources[1].StaticResources[0].Details = nil
 	_, err = server.UpdateProvider(ctx, &pb.UpdateProviderRequest{Id: id, Config: &cfg})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
@@ -117,14 +125,33 @@ func TestStaticResourceCatalogWithPostgres(t *testing.T) {
 	// Exercise a stale catalog write after another writer updated the row.
 	stale := *current
 	stale.Name = "Renamed again"
+	stale.Details = map[string]interface{}{
+		"owners":   map[string]interface{}{"primary": "configured"},
+		"settings": "new mode",
+	}
 	externalDetails["region"] = "externally updated"
-	externalDetails["owners"] = map[string]interface{}{"primary": "new owner", "backup": "ops"}
+	externalDetails["owners"] = map[string]interface{}{"primary": "new owner", "backup": "new oncall"}
 	require.NoError(t, resources.Update(ctx, &domain.Resource{ID: sharedID, Details: externalDetails}))
 	require.NoError(t, resources.SyncCatalog(ctx, nil, []*domain.Resource{&stale}))
 	current, err = resources.GetOne(ctx, sharedID)
 	require.NoError(t, err)
 	require.Equal(t, "Renamed again", current.Name)
+	externalDetails["owners"] = map[string]interface{}{"primary": "configured", "backup": "new oncall"}
+	externalDetails["settings"] = "new mode"
 	require.Equal(t, externalDetails, current.Details)
+
+	// A details-only change through provider config schedules a patch.
+	patch, err := structpb.NewStruct(map[string]interface{}{"owners": map[string]interface{}{"primary": "configured again"}})
+	require.NoError(t, err)
+	cfg.Resources[1].StaticResources[0].Name = current.Name
+	cfg.Resources[1].StaticResources[0].Details = patch
+	_, err = server.UpdateProvider(ctx, &pb.UpdateProviderRequest{Id: id, Config: &cfg})
+	require.NoError(t, err)
+	externalDetails["owners"] = map[string]interface{}{"primary": "configured again", "backup": "new oncall"}
+	require.Eventually(t, func() bool {
+		row, err := resources.GetOne(ctx, sharedID)
+		return err == nil && reflect.DeepEqual(externalDetails, row.Details)
+	}, 5*time.Second, 20*time.Millisecond)
 
 	cfg.Resources[1].StaticResources[1].Urn = cfg.Resources[1].StaticResources[0].Urn
 	_, err = server.UpdateProvider(ctx, &pb.UpdateProviderRequest{Id: id, Config: &cfg})

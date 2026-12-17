@@ -2,10 +2,13 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/google/uuid"
+	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -258,7 +261,7 @@ func (r *ResourceRepository) BulkUpsert(ctx context.Context, resources []*domain
 }
 
 // SyncCatalog commits discovered and declared resources together. Static
-// catalog updates preserve details written through the resource API.
+// declarations set only the details they explicitly supply.
 func (r *ResourceRepository) SyncCatalog(ctx context.Context, discovered, declared []*domain.Resource) error {
 	if len(discovered)+len(declared) == 0 {
 		return nil
@@ -271,16 +274,43 @@ func (r *ResourceRepository) SyncCatalog(ctx context.Context, discovered, declar
 			return nil
 		}
 
-		// Override the discovery upsert hook. Never copy a previously read
-		// details value back over a concurrent resource API update.
+		patches := make([]map[string]interface{}, len(declared))
+		for i, entry := range declared {
+			patches[i] = entry.Details
+		}
+
+		// Use the declaration's details on insert. On conflict, return the
+		// locked row's current details for the patch below.
 		staticTx := tx.Session(&gorm.Session{SkipHooks: true}).
-			Select("ProviderType", "ProviderURN", "Type", "URN", "Name", "GlobalURN", "IsDeleted", "CreatedAt", "UpdatedAt").
+			Select("ProviderType", "ProviderURN", "Type", "URN", "Name", "GlobalURN", "Details", "IsDeleted", "CreatedAt", "UpdatedAt").
 			Clauses(clause.OnConflict{
 				Columns: []clause.Column{{Name: "provider_type"}, {Name: "provider_urn"}, {Name: "type"}, {Name: "urn"}},
 				DoUpdates: append(clause.AssignmentColumns([]string{"name", "updated_at", "is_deleted"}),
 					clause.Assignment{Column: clause.Column{Name: "global_urn"}, Value: gorm.Expr("COALESCE(NULLIF(resources.global_urn, ''), EXCLUDED.global_urn)")}),
 			}, clause.Returning{Columns: []clause.Column{{Name: "id"}, {Name: "global_urn"}, {Name: "details"}}})
-		return upsertResourceBatch(staticTx, declared)
+		if err := upsertResourceBatch(staticTx, declared); err != nil {
+			return err
+		}
+		for i, patch := range patches {
+			if len(patch) == 0 {
+				continue
+			}
+			entry := declared[i]
+			details := domain.PatchResourceDetails(entry.Details, patch)
+			if reflect.DeepEqual(entry.Details, details) {
+				continue
+			}
+			encoded, err := json.Marshal(details)
+			if err != nil {
+				return err
+			}
+			if err := tx.Model(&model.Resource{}).Where("id = ?", entry.ID).
+				UpdateColumn("details", datatypes.JSON(encoded)).Error; err != nil {
+				return err
+			}
+			entry.Details = details
+		}
+		return nil
 	})
 }
 

@@ -3,7 +3,7 @@ COMMIT := $(shell git rev-parse --short HEAD)
 TAG := "$(shell git rev-list --tags --max-count=1)"
 VERSION := "$(shell git describe --tags ${TAG})-next"
 BUILD_DIR=dist
-PROTON_COMMIT := f6241530f8c3ea65b87c807560e3e89e1c89eb92
+PROTON_COMMIT := 808a7eb15b1f1e82c52672496485cdebb219a88b
 
 .PHONY: all build clean test tidy vet proto setup format generate
 

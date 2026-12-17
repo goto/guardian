@@ -67,8 +67,9 @@ type ResourceConfig struct {
 // StaticResourceConfig declares a catalog entry. The provider and resource type
 // come from the enclosing configuration; the URN identifies the entry on reapply.
 type StaticResourceConfig struct {
-	URN  string `json:"urn" yaml:"urn"`
-	Name string `json:"name" yaml:"name"`
+	URN     string                 `json:"urn" yaml:"urn"`
+	Name    string                 `json:"name" yaml:"name"`
+	Details map[string]interface{} `json:"details,omitempty" yaml:"details,omitempty"`
 }
 
 // AppealConfig is the policy configuration of the appeal

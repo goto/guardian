@@ -73,10 +73,9 @@ updated_at: "2022-10-26T07:41:52.676004Z"
 #### Static resource catalog
 
 Set `resources[].static_resources` to supply the catalog for that resource type.
-Each entry has a stable `urn` and a display `name`. Static sync leaves resource
-`details` under the control of the resource API or owning service.
-For types that require details at creation, the declaration can adopt a resource
-already created through the provider's normal workflow.
+Each entry has a stable `urn`, a display `name`, and optional `details`.
+A new entry starts with the supplied details. For an existing resource, sync
+applies the explicitly declared keys and preserves other values.
 A provider may declare several entries and keep discovery for its
 other resource types. Custom HTTP requires grant and revoke routes for a static
 type and uses the declared entries for its inventory.
@@ -87,6 +86,10 @@ resources:
     static_resources:
       - urn: workspace:shared
         name: Shared workspace
+        details:
+          classification: internal
+          owners:
+            primary: platform
       - urn: workspace:training
         name: Training workspace
 ```
@@ -95,6 +98,12 @@ Sync matches each entry by provider, resource type, and URN. Reapplying a
 declaration updates the existing catalog row and preserves its ID. Catalog
 creation grants no access. While a type is statically managed, removing one
 entry from its list leaves the existing row and grants in place.
+
+Omitted or empty `details` preserve all existing details. Objects merge
+recursively, so the example sets `owners.primary` and preserves any existing
+`owners.backup`. Arrays replace the entire array. An explicit scalar or
+`null` replaces the value at that key. Removing a key from YAML leaves its
+stored value in place and lets it be managed through the resource API.
 
 ### `Role`
 
