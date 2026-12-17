@@ -874,7 +874,7 @@ func TestProvider_GetClient(t *testing.T) {
 	}
 }
 
-func TestProviderRefreshesClientWhenGrantRouteChanges(t *testing.T) {
+func TestProviderRefreshesClientWhenStaticResourcesAreConfigured(t *testing.T) {
 	p := NewProvider("custom_http", log.NewNoop())
 	cfg := &domain.ProviderConfig{URN: "example"}
 	configure := func(path string) {
@@ -889,6 +889,13 @@ func TestProviderRefreshesClientWhenGrantRouteChanges(t *testing.T) {
 	first, err := p.getClient(cfg)
 	require.NoError(t, err)
 	configure("/new")
+	legacy, err := p.getClient(cfg)
+	require.NoError(t, err)
+	require.Same(t, first, legacy)
+
+	cfg.Resources = []*domain.ResourceConfig{
+		{Type: "workspace", StaticResources: []domain.StaticResourceConfig{{URN: "workspace:shared", Name: "Shared"}}},
+	}
 	second, err := p.getClient(cfg)
 	require.NoError(t, err)
 	require.NotSame(t, first, second)

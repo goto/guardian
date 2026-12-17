@@ -745,6 +745,10 @@ func (s *Service) syncResources(ctx context.Context, p *domain.Provider) ([]*dom
 		return nil, 0, err
 	}
 	staticCount := len(catalog)
+	rf, supportsDiscovery := c.(resourceFetcher)
+	if !supportsDiscovery && staticCount == 0 {
+		return nil, 0, nil
+	}
 	config := p.Config
 	staticTypes := make(map[string]bool)
 	if staticCount > 0 {
@@ -761,7 +765,7 @@ func (s *Service) syncResources(ctx context.Context, p *domain.Provider) ([]*dom
 	}
 	var changes []*domain.Resource
 	fetched := 0
-	if rf, ok := c.(resourceFetcher); ok && (staticCount == 0 || len(config.Resources) > 0) {
+	if supportsDiscovery && (staticCount == 0 || len(config.Resources) > 0) {
 		discovered, err := rf.GetResources(ctx, config)
 		if err != nil {
 			return nil, 0, fmt.Errorf("error fetching resources for %v: %w", p.ID, err)
@@ -797,7 +801,7 @@ func (s *Service) syncResources(ctx context.Context, p *domain.Provider) ([]*dom
 	}
 	changes = append(changes, staticChanges...)
 	if !isDryRun(ctx) {
-		s.logger.Info(ctx, "resources synced", "provider_urn", p.URN, "synced_count", getflattenedCount(changes))
+		s.logger.Info(ctx, "resources synced", "provider_urn", p.URN, "synced_count", len(changes))
 	}
 	return changes, fetched + staticCount, nil
 }
@@ -836,9 +840,9 @@ func (s *Service) discoveryChanges(ctx context.Context, config *domain.ProviderC
 	}
 	discoveryTypes := config.GetResourceTypes()
 	for _, deletedResource := range mapExistingResources {
-		// Discovery can retire missing inventory only for types still configured
-		// for discovery. Removing a type from config leaves its rows for manual cleanup.
-		if !slices.Contains(discoveryTypes, deletedResource.Type) {
+		// Mixed catalogs limit cleanup to discovered types. Discovery-only
+		// providers retain their existing cleanup behavior.
+		if len(staticTypes) > 0 && !slices.Contains(discoveryTypes, deletedResource.Type) {
 			continue
 		}
 		deletedResource.IsDeleted = true

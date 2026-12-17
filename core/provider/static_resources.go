@@ -21,17 +21,20 @@ type staticResourceKey struct {
 type staticCatalog []*domain.Resource
 
 func configuredStaticResources(ctx context.Context, p *domain.Provider, client Client) (staticCatalog, error) {
+	if !p.Config.HasStaticResources() {
+		return nil, nil
+	}
 	var catalog staticCatalog
 	seen := make(map[staticResourceKey]bool)
 	types := make(map[string]bool)
 	validator, hasValidator := client.(resourceValidator)
 	for _, rc := range p.Config.Resources {
 		if rc == nil {
-			return nil, fmt.Errorf("%w: missing resource type configuration", ErrInvalidProviderConfig)
+			return nil, fmt.Errorf("%w: missing resource type configuration", ErrInvalidStaticResourceConfig)
 		}
 		isStatic := len(rc.StaticResources) > 0
 		if previousStatic, exists := types[rc.Type]; exists && (previousStatic || isStatic) {
-			return nil, fmt.Errorf("%w: static resource type %q is configured more than once", ErrInvalidProviderConfig, rc.Type)
+			return nil, fmt.Errorf("%w: static resource type %q is configured more than once", ErrInvalidStaticResourceConfig, rc.Type)
 		}
 		types[rc.Type] = isStatic
 		for _, entry := range rc.StaticResources {
@@ -40,18 +43,18 @@ func configuredStaticResources(ctx context.Context, p *domain.Provider, client C
 				URN: entry.URN, Name: entry.Name, Details: entry.Details,
 			}
 			if strings.TrimSpace(r.Type) == "" || strings.TrimSpace(r.URN) == "" || strings.TrimSpace(r.Name) == "" {
-				return nil, fmt.Errorf("%w: static resource type, urn and name are required", ErrInvalidProviderConfig)
+				return nil, fmt.Errorf("%w: static resource type, urn and name are required", ErrInvalidStaticResourceConfig)
 			}
 			if _, reserved := r.Details[resource.ReservedDetailsKeyMetadata]; reserved {
-				return nil, fmt.Errorf("%w: static resource %s/%s contains reserved metadata", ErrInvalidProviderConfig, r.Type, r.URN)
+				return nil, fmt.Errorf("%w: static resource %s/%s contains reserved metadata", ErrInvalidStaticResourceConfig, r.Type, r.URN)
 			}
 			key := staticResourceKey{r.Type, r.URN}
 			if seen[key] {
-				return nil, fmt.Errorf("%w: duplicate static resource %s/%s", ErrInvalidProviderConfig, r.Type, r.URN)
+				return nil, fmt.Errorf("%w: duplicate static resource %s/%s", ErrInvalidStaticResourceConfig, r.Type, r.URN)
 			}
 			if hasValidator {
 				if err := validator.ValidateResourceIdentifiers(ctx, r); err != nil {
-					return nil, fmt.Errorf("%w: static resource %s/%s: %w", ErrInvalidProviderConfig, r.Type, r.URN, err)
+					return nil, fmt.Errorf("%w: static resource %s/%s: %w", ErrInvalidStaticResourceConfig, r.Type, r.URN, err)
 				}
 			}
 			if r.GlobalURN == "" {
@@ -122,7 +125,7 @@ func (catalog staticCatalog) changes(ctx context.Context, c Client, existing []*
 		}
 		if hasValidator && (row == nil || len(entry.Details) > 0) {
 			if err := validator.ValidateResourceDetails(ctx, candidate); err != nil {
-				return nil, fmt.Errorf("%w: static resource %s/%s details: %w", ErrInvalidProviderConfig, entry.Type, entry.URN, err)
+				return nil, fmt.Errorf("%w: static resource %s/%s details: %w", ErrInvalidStaticResourceConfig, entry.Type, entry.URN, err)
 			}
 		}
 		changed = append(changed, entry)

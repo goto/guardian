@@ -190,15 +190,19 @@ func (p *Provider) ValidateResourceDetails(_ context.Context, _ *domain.Resource
 }
 
 func (p *Provider) getClient(pc *domain.ProviderConfig) (HTTPClient, error) {
+	p.clientMu.Lock()
+	defer p.clientMu.Unlock()
+	cached := p.Clients[pc.URN]
+	if cached != nil && !pc.HasStaticResources() {
+		return cached, nil
+	}
+
 	var creds Credentials
 	if err := mapstructure.Decode(pc.Credentials, &creds); err != nil {
 		return nil, fmt.Errorf("invalid credentials: %w", err)
 	}
-	p.clientMu.Lock()
-	defer p.clientMu.Unlock()
-	if cached := p.Clients[pc.URN]; cached != nil {
-		// A provider can gain grant/revoke routes after its first catalog sync.
-		// Keep injected clients, and reuse built clients only for matching config.
+	if cached != nil {
+		// Adding a static type to an existing provider may add a new grant route.
 		if client, built := cached.(*Client); !built || reflect.DeepEqual(client.credentials, creds) {
 			return cached, nil
 		}

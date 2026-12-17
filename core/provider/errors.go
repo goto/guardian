@@ -1,6 +1,9 @@
 package provider
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 var (
 	// ErrPartialResourceSync means provider enumeration succeeded, but individual
@@ -19,6 +22,8 @@ var (
 	ErrInvalidResourceType   = errors.New("invalid resource type")
 	ErrInvalidRole           = errors.New("invalid role")
 	ErrInvalidProviderConfig = errors.New("invalid provider config")
+
+	ErrInvalidStaticResourceConfig = fmt.Errorf("%w: static resources", ErrInvalidProviderConfig)
 
 	ErrUnimplementedMethod                = errors.New("method is not yet implemented")
 	ErrImportActivitiesMethodNotSupported = errors.New("import activities is not supported for this provider type")

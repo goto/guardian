@@ -47,3 +47,32 @@ func TestStaticPackageAdoptsExistingRowWithoutDiscovery(t *testing.T) {
 	require.NoError(t, service.FetchResources(ctx))
 	require.NoError(t, service.FetchResources(ctx))
 }
+
+func TestDiscoveryOnlyProviderRetiresRowsOfRemovedTypes(t *testing.T) {
+	ctx := context.Background()
+	repo := mocks.NewRepository(t)
+	resources := mocks.NewResourceService(t)
+	client := mocks.NewCompleteClient(t)
+	client.EXPECT().GetType().Return("custom_http").Once()
+	service := provider.NewService(provider.ServiceDeps{
+		Repository: repo, ResourceService: resources, Clients: []provider.Client{client}, Logger: log.NewNoop(),
+	})
+	p := &domain.Provider{Type: "custom_http", URN: "legacy", Config: &domain.ProviderConfig{
+		Resources: []*domain.ResourceConfig{{Type: "group"}},
+	}}
+	missing := &domain.Resource{Type: "group", URN: "group:old", GlobalURN: "test:group:old"}
+	removedType := &domain.Resource{Type: "project", URN: "project:old", GlobalURN: "test:project:old"}
+	repo.EXPECT().Find(ctx, domain.ListProvidersFilter{}).Return([]*domain.Provider{p}, nil).Once()
+	resources.EXPECT().Find(ctx, domain.ListResourcesFilter{ProviderType: p.Type, ProviderURN: p.URN}).
+		Return([]*domain.Resource{missing, removedType}, nil).Once()
+	client.EXPECT().GetResources(mock.Anything, p.Config).
+		Return([]*domain.Resource{{Type: "group", URN: "group:new", GlobalURN: "test:group:new"}}, nil).Once()
+	resources.EXPECT().BulkUpsert(ctx, mock.Anything).Run(func(_ context.Context, rows []*domain.Resource) {
+		require.Contains(t, rows, missing)
+		require.Contains(t, rows, removedType)
+		require.True(t, missing.IsDeleted)
+		require.True(t, removedType.IsDeleted)
+	}).Return(nil).Once()
+
+	require.NoError(t, service.FetchResources(ctx))
+}

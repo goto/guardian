@@ -99,11 +99,10 @@ declaration updates the same catalog row, so existing grants keep referencing
 the same resource ID.
 
 While a type is statically managed, removing an entry from YAML leaves its
-catalog row and grants in place. Removing the entire resource type from the
-provider config also keeps its existing rows active, even when discovery runs
-for other types. Delete those rows explicitly in Guardian when you want to remove
-them. If you configure discovery for the same type, its usual cleanup applies.
-Revoking access is a separate operation.
+catalog row and grants in place. While the provider has static declarations,
+discovery cleans up only types still configured for discovery. Removing the
+last static declaration returns the provider to its ordinary discovery cleanup
+rules. Revoking access is a separate operation.
 
 Omitted or empty `details` preserve all existing details. Objects merge
 recursively, so the example sets `owners.primary` and preserves any existing

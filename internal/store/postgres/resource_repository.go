@@ -341,6 +341,10 @@ func upsertResourceBatch(tx *gorm.DB, resources []*domain.Resource, afterWrite f
 	if err := tx.Session(&gorm.Session{CreateBatchSize: 1000}).Create(models).Error; err != nil {
 		return err
 	}
+	if afterWrite == nil {
+		// Keep the existing discovery bulk-upsert writeback order.
+		targets = resources
+	}
 	for i, m := range models {
 		if afterWrite != nil {
 			if err := afterWrite(m, targets[i]); err != nil {

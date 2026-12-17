@@ -105,6 +105,18 @@ func (pc ProviderConfig) GetResourceTypes() (resourceTypes []string) {
 	return
 }
 
+func (pc *ProviderConfig) HasStaticResources() bool {
+	if pc == nil {
+		return false
+	}
+	for _, rc := range pc.Resources {
+		if rc != nil && len(rc.StaticResources) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (pc ProviderConfig) GetParameterKeys() (keys []string) {
 	for _, param := range pc.Parameters {
 		keys = append(keys, param.Key)

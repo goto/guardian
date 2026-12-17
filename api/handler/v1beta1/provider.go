@@ -163,7 +163,7 @@ func (s *GRPCServer) UpdateProvider(ctx context.Context, req *guardianv1beta1.Up
 	}
 
 	if err := s.providerService.Update(ctx, p); err != nil {
-		if errors.Is(err, provider.ErrInvalidProviderConfig) {
+		if errors.Is(err, provider.ErrInvalidStaticResourceConfig) {
 			return nil, s.invalidArgument(ctx, "%s", err.Error())
 		}
 		s.logger.Error(ctx, "failed to update provider", "provider_id", id, "provider_urn", p.URN, "type", p.Type, "error", err)

@@ -221,7 +221,7 @@ func TestStaticResourceCatalogWithPostgres(t *testing.T) {
 	require.NoError(t, store.DB().Raw("SELECT details->>'external_id' FROM resources WHERE id = ?", existingID).Row().Scan(&exactExternalID))
 	require.Equal(t, "9007199254740993", exactExternalID)
 
-	// Remove the entire static type while changing the ordinary group inventory.
+	// Removing the last static type returns the provider to ordinary discovery cleanup.
 	groupRows, err := resources.Find(ctx, domain.ListResourcesFilter{ProviderType: cfg.Type, ProviderURN: cfg.Urn, ResourceType: "group"})
 	require.NoError(t, err)
 	require.Len(t, groupRows, 1)
@@ -235,11 +235,11 @@ func TestStaticResourceCatalogWithPostgres(t *testing.T) {
 	}, 5*time.Second, 20*time.Millisecond)
 	afterDiscovery, err := resources.GetOne(ctx, existingID)
 	require.NoError(t, err)
-	require.False(t, afterDiscovery.IsDeleted)
+	require.True(t, afterDiscovery.IsDeleted)
 	require.Equal(t, adopted.Details, afterDiscovery.Details)
 	shared, err := resources.GetOne(ctx, sharedID)
 	require.NoError(t, err)
-	require.False(t, shared.IsDeleted)
+	require.True(t, shared.IsDeleted)
 
 	require.NoError(t, resources.Delete(ctx, existingID))
 	_, err = resources.GetOne(ctx, existingID)
