@@ -6998,6 +6998,43 @@ func (s *ServiceTestSuite) TestGrantAccessToProvider() {
 	})
 
 	s.Run("handle appeal requirements", func() {
+		s.Run("reuse permanent membership and grant the requested group", func() {
+			h := newServiceTestHelper()
+			defer h.assertExpectations(s.T())
+
+			membership := &domain.Resource{ID: "membership", Type: "portal_user", ProviderType: "custom_http", ProviderURN: "portal"}
+			target := &domain.ResourceIdentifier{ID: membership.ID}
+			providerConfig := &domain.ProviderConfig{}
+			h.mockResourceService.EXPECT().Get(mock.Anything, target).Return(membership, nil).Once()
+			h.mockProviderService.EXPECT().Find(mock.Anything, domain.ListProvidersFilter{
+				Types: []string{"custom_http"}, URNs: []string{"portal"},
+			}).Return([]*domain.Provider{{Config: providerConfig}}, nil).Once()
+			h.mockProviderService.EXPECT().GetPermissions(mock.Anything, providerConfig, "portal_user", "member").
+				Return([]interface{}{"member"}, nil).Once()
+			h.mockGrantService.EXPECT().List(mock.Anything, mock.Anything).
+				Return([]domain.Grant{{AccountID: "user@example.test", Permissions: []string{"member"}, IsPermanent: true}}, nil).Once()
+			h.mockProviderService.EXPECT().GetDependencyGrants(mock.Anything, mock.Anything).Return(nil, nil).Once()
+			h.mockProviderService.EXPECT().GrantAccess(mock.Anything, mock.MatchedBy(func(grant domain.Grant) bool {
+				return grant.ResourceID == "group"
+			})).Return(nil).Once()
+
+			err := h.service.GrantAccessToProvider(context.Background(), &domain.Appeal{
+				AccountID:   "user@example.test",
+				AccountType: domain.DefaultAppealAccountType,
+				Resource:    &domain.Resource{ID: "group", Type: "group", ProviderType: "custom_http"},
+				Grant:       &domain.Grant{ResourceID: "group"},
+				Policy: &domain.Policy{Requirements: []*domain.Requirement{{
+					On: &domain.RequirementTrigger{ResourceType: "group"},
+					Appeals: []*domain.AdditionalAppeal{{
+						Resource: target, Role: "member", ReuseActiveGrant: true,
+						Options: &domain.AppealOptions{Duration: "0h"},
+					}},
+				}}},
+			})
+			s.Require().NoError(err)
+			h.mockRepository.AssertNotCalled(s.T(), "BulkUpsert", mock.Anything, mock.Anything)
+		})
+
 		s.Run("matching error", func() {
 			h := newServiceTestHelper()
 			defer h.assertExpectations(s.T())

@@ -146,6 +146,7 @@ type ServiceDeps struct {
 	ProviderService providerService
 	PolicyService   policyService
 	GrantService    grantService
+	GrantReuseLock  func(context.Context, string, func() error) error
 	CommentService  *comment.Service
 	EventService    *event.Service
 	IAMManager      iamManager
@@ -165,6 +166,7 @@ type Service struct {
 	providerService providerService
 	policyService   policyService
 	grantService    grantService
+	grantReuseLock  func(context.Context, string, func() error) error
 	commentService  *comment.Service
 	eventService    *event.Service
 	iam             domain.IAMManager
@@ -188,6 +190,7 @@ func NewService(deps ServiceDeps) *Service {
 		deps.ProviderService,
 		deps.PolicyService,
 		deps.GrantService,
+		deps.GrantReuseLock,
 		deps.CommentService,
 		deps.EventService,
 		deps.IAMManager,
@@ -2164,7 +2167,19 @@ func (s *Service) handleAppealRequirements(ctx context.Context, a *domain.Appeal
 						additionalAppeal.PolicyVersion = uint(aa.Policy.Version)
 					}
 
-					if err := s.Create(childCtx, []*domain.Appeal{additionalAppeal}, CreateWithAdditionalAppeal()); err != nil {
+					create := func() error {
+						return s.Create(childCtx, []*domain.Appeal{additionalAppeal}, CreateWithAdditionalAppeal())
+					}
+					if aa.ReuseActiveGrant {
+						var reused bool
+						reused, err = s.reuseOrCreateAdditionalAppeal(childCtx, resource, additionalAppeal, create)
+						if reused {
+							return err
+						}
+					} else {
+						err = create()
+					}
+					if err != nil {
 						if errors.Is(err, ErrAppealDuplicate) {
 							s.logger.Warn(ctx, "creating additional appeals, duplicate appeal error log", "error", err)
 							// Still track the appeal even if duplicate

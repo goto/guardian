@@ -5457,6 +5457,10 @@
         "createdBy": {
           "type": "string",
           "description": "An empty value uses the parent appeal's requestor."
+        },
+        "reuseActiveGrant": {
+          "type": "boolean",
+          "description": "Skip creating a new appeal when a matching permanent dependency grant is still active."
         }
       }
     },

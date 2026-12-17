@@ -210,6 +210,7 @@ func InitServices(deps ServiceDeps) (*Services, error) {
 		ProviderService: providerService,
 		PolicyService:   policyService,
 		GrantService:    grantService,
+		GrantReuseLock:  store.WithGrantReuseLock,
 		CommentService:  commentService,
 		EventService:    eventService,
 		LabelingService: labelingService,
