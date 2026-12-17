@@ -3479,6 +3479,20 @@ func (s *ServiceTestSuite) TestCreate__WithExistingAppealAndWithAutoApprovalStep
 }
 
 func (s *ServiceTestSuite) TestCreate__WithAdditionalAppeals() {
+	for _, tc := range []struct {
+		name, createdBy, expected string
+	}{
+		{name: "inherit parent requestor", expected: "user@example.com"},
+		{name: "inherit parent requestor for blank override", createdBy: "  ", expected: "user@example.com"},
+		{name: "override child requestor", createdBy: " guardian@example.test ", expected: "guardian@example.test"},
+	} {
+		s.Run(tc.name, func() {
+			s.checkAdditionalAppealRequestor(tc.createdBy, tc.expected)
+		})
+	}
+}
+
+func (s *ServiceTestSuite) checkAdditionalAppealRequestor(createdBy, expected string) {
 	h := newServiceTestHelper()
 	providerType := "test-provider-type"
 	providerURN := "test-provider-urn"
@@ -3508,6 +3522,9 @@ func (s *ServiceTestSuite) TestCreate__WithAdditionalAppeals() {
 		{
 			ID:      "test-policy-id-1",
 			Version: 1,
+			AppealConfig: &domain.PolicyAppealConfig{
+				AllowOnBehalf: true,
+			},
 			Steps: []*domain.Step{
 				{
 					Name:      "test-step-1",
@@ -3522,8 +3539,9 @@ func (s *ServiceTestSuite) TestCreate__WithAdditionalAppeals() {
 					},
 					Appeals: []*domain.AdditionalAppeal{
 						{
-							Resource: targetResource,
-							Role:     targetRole,
+							Resource:  targetResource,
+							Role:      targetRole,
+							CreatedBy: createdBy,
 						},
 					},
 				},
@@ -3651,6 +3669,8 @@ func (s *ServiceTestSuite) TestCreate__WithAdditionalAppeals() {
 		appeals := args.Get(1).([]*domain.Appeal)
 		appeal := appeals[0]
 		s.Equal(targetResource.ID, appeal.Resource.ID)
+		s.Equal(expected, appeal.CreatedBy)
+		s.Equal(appealsPayload[0].AccountID, appeal.AccountID)
 	})
 	// UpdateByID is called for auto-approved additional appeals to update grant information
 	h.mockRepository.EXPECT().
@@ -3673,6 +3693,7 @@ func (s *ServiceTestSuite) TestCreate__WithAdditionalAppeals() {
 		appeals := args.Get(1).([]*domain.Appeal)
 		appeal := appeals[0]
 		s.Equal(appealsPayload[0].Resource.ID, appeal.Resource.ID)
+		s.Equal("user@example.com", appeal.CreatedBy)
 	})
 	h.mockRepository.EXPECT().
 		UpdateByID(h.ctxMatcher, mock.AnythingOfType("*domain.Appeal")).

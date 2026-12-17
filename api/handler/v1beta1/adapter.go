@@ -353,6 +353,7 @@ func (a *adapter) FromPolicyProto(p *guardianv1beta1.Policy) *domain.Policy {
 						Options:     a.fromAppealOptionsProto(aa.GetOptions()),
 						Policy:      a.fromPolicyConfigProto(aa.GetPolicy()),
 						AccountType: aa.GetAccountType(),
+						CreatedBy:   aa.GetCreatedBy(),
 					})
 				}
 			}
@@ -559,10 +560,11 @@ func (a *adapter) ToPolicyProto(p *domain.Policy) (*guardianv1beta1.Policy, erro
 					}
 
 					additionalAppeals = append(additionalAppeals, &guardianv1beta1.Policy_Requirement_AdditionalAppeal{
-						Resource: resource,
-						Role:     aa.Role,
-						Options:  a.toAppealOptionsProto(aa.Options),
-						Policy:   a.toPolicyConfigProto(aa.Policy),
+						Resource:  resource,
+						Role:      aa.Role,
+						Options:   a.toAppealOptionsProto(aa.Options),
+						Policy:    a.toPolicyConfigProto(aa.Policy),
+						CreatedBy: aa.CreatedBy,
 					})
 				}
 			}

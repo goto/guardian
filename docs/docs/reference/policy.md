@@ -145,6 +145,7 @@ requirements:
 | `appeals[].resource.type` | `string` | Resource selector using `provider_type`, `provider_urn`, `type`, and `urn`. Required if `appeals[].resource.id` is not present | NO |
 | `appeals[].resource.urn` | `string` | Resource selector using `provider_type`, `provider_urn`, `type`, and `urn`. Required if `appeals[].resource.id` is not present | NO |
 | `appeals[].role` | `string` | Role/permission to be assigned to the `account_id` of the current appeal to access the resource specified in the `resource` selector field | YES |
+| `appeals[].created_by` | `string` | Requestor for this generated appeal. An omitted or blank value inherits the parent appeal's requestor. | NO |
 | `appeals[].policy` | `object` | Policy selector to be used for overriding the original policy linked to the resource specified in the `resource` selector field | NO |
 | `appeals[].policy.id` | `string` | Policy identifier | YES |
 | `appeals[].policy.version` | `uint` | Use a positive value to pin the named policy. Omit it or set it to `0` for the latest version. | NO |

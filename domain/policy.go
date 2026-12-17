@@ -297,6 +297,7 @@ type AdditionalAppeal struct {
 	Options     *AppealOptions      `json:"options" yaml:"options"`
 	Policy      *PolicyConfig       `json:"policy" yaml:"policy"`
 	AccountType string              `json:"account_type" yaml:"account_type"`
+	CreatedBy   string              `json:"created_by,omitempty" yaml:"created_by,omitempty"`
 }
 
 // PostAppealHook defines a hook that executes after requirement appeals are created

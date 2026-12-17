@@ -5453,6 +5453,10 @@
         },
         "accountType": {
           "type": "string"
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "An empty value uses the parent appeal's requestor."
         }
       }
     },

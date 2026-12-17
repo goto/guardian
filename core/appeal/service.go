@@ -2145,10 +2145,14 @@ func (s *Service) handleAppealRequirements(ctx context.Context, a *domain.Appeal
 						return fmt.Errorf("retrieving resource: %v", err)
 					}
 
+					createdBy := strings.TrimSpace(aa.CreatedBy)
+					if createdBy == "" {
+						createdBy = a.CreatedBy
+					}
 					additionalAppeal := &domain.Appeal{
 						AccountID:   a.AccountID,
 						AccountType: a.AccountType,
-						CreatedBy:   a.CreatedBy,
+						CreatedBy:   createdBy,
 						Role:        aa.Role,
 						ResourceID:  resource.ID,
 					}
