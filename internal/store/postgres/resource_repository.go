@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -267,16 +268,11 @@ func (r *ResourceRepository) SyncCatalog(ctx context.Context, discovered, declar
 		return nil
 	}
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := upsertResourceBatch(tx, discovered); err != nil {
+		if err := upsertResourceBatch(tx, discovered, nil); err != nil {
 			return err
 		}
 		if len(declared) == 0 {
 			return nil
-		}
-
-		patches := make([]map[string]interface{}, len(declared))
-		for i, entry := range declared {
-			patches[i] = entry.Details
 		}
 
 		// Use the declaration's details on insert. On conflict, return the
@@ -288,44 +284,34 @@ func (r *ResourceRepository) SyncCatalog(ctx context.Context, discovered, declar
 				DoUpdates: append(clause.AssignmentColumns([]string{"name", "updated_at", "is_deleted"}),
 					clause.Assignment{Column: clause.Column{Name: "global_urn"}, Value: gorm.Expr("COALESCE(NULLIF(resources.global_urn, ''), EXCLUDED.global_urn)")}),
 			}, clause.Returning{Columns: []clause.Column{{Name: "id"}, {Name: "global_urn"}, {Name: "details"}}})
-		if err := upsertResourceBatch(staticTx, declared); err != nil {
-			return err
-		}
-		for i, patch := range patches {
-			if len(patch) == 0 {
-				continue
+		return upsertResourceBatch(staticTx, declared, func(row *model.Resource, entry *domain.Resource) error {
+			if len(entry.Details) == 0 {
+				return nil
 			}
-			entry := declared[i]
-			details := domain.PatchResourceDetails(entry.Details, patch)
-			if reflect.DeepEqual(entry.Details, details) {
-				continue
+			current, err := decodeResourceDetails(row.Details)
+			if err != nil {
+				return err
+			}
+			details := domain.PatchResourceDetails(current, entry.Details)
+			if reflect.DeepEqual(current, details) {
+				return nil
 			}
 			encoded, err := json.Marshal(details)
 			if err != nil {
 				return err
 			}
-			if err := tx.Model(&model.Resource{}).Where("id = ?", entry.ID).
+			if err := tx.Model(&model.Resource{}).Where("id = ?", row.ID).
 				UpdateColumn("details", datatypes.JSON(encoded)).Error; err != nil {
 				return err
 			}
-			entry.Details = details
-		}
-		return nil
+			row.Details = datatypes.JSON(encoded)
+			return nil
+		})
 	})
 }
 
-func upsertResourceBatch(tx *gorm.DB, resources []*domain.Resource) error {
-	var models []*model.Resource
-	for _, r := range resources {
-		m := new(model.Resource)
-		if err := m.FromDomain(r); err != nil {
-			return err
-		}
-
-		models = append(models, m)
-	}
-
-	if len(models) == 0 {
+func upsertResourceBatch(tx *gorm.DB, resources []*domain.Resource, afterWrite func(*model.Resource, *domain.Resource) error) error {
+	if len(resources) == 0 {
 		return nil
 	}
 	// Deduplicate by the ON CONFLICT key (provider_type, provider_urn, type, urn).
@@ -333,30 +319,54 @@ func upsertResourceBatch(tx *gorm.DB, resources []*domain.Resource) error {
 	// row twice in one statement (SQLSTATE 21000). Keep the last occurrence so that
 	// later entries override earlier ones, matching upsert semantics.
 	type conflictKey struct{ providerType, providerURN, resType, urn string }
-	seen := make(map[conflictKey]int, len(models))
-	deduped := make([]*model.Resource, 0, len(models))
-	for _, m := range models {
+	seen := make(map[conflictKey]int, len(resources))
+	models := make([]*model.Resource, 0, len(resources))
+	targets := make([]*domain.Resource, 0, len(resources))
+	for _, resource := range resources {
+		m := new(model.Resource)
+		if err := m.FromDomain(resource); err != nil {
+			return err
+		}
 		key := conflictKey{m.ProviderType, m.ProviderURN, m.Type, m.URN}
 		if idx, ok := seen[key]; ok {
-			deduped[idx] = m
+			models[idx] = m
+			targets[idx] = resource
 		} else {
-			seen[key] = len(deduped)
-			deduped = append(deduped, m)
+			seen[key] = len(models)
+			models = append(models, m)
+			targets = append(targets, resource)
 		}
 	}
-	models = deduped
 
 	if err := tx.Session(&gorm.Session{CreateBatchSize: 1000}).Create(models).Error; err != nil {
 		return err
 	}
 	for i, m := range models {
+		if afterWrite != nil {
+			if err := afterWrite(m, targets[i]); err != nil {
+				return err
+			}
+		}
 		row, err := m.ToDomain()
 		if err != nil {
 			return err
 		}
-		*resources[i] = *row
+		*targets[i] = *row
 	}
 	return nil
+}
+
+// Keep stored JSON numbers exact while merging a patch. The ordinary read path
+// still returns the same types expected by provider plugins and API clients.
+func decodeResourceDetails(data datatypes.JSON) (map[string]interface{}, error) {
+	if len(data) == 0 {
+		return nil, nil
+	}
+	var details map[string]interface{}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	err := decoder.Decode(&details)
+	return details, err
 }
 
 // Update record by ID

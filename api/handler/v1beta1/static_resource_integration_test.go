@@ -2,10 +2,12 @@ package v1beta1_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -45,13 +47,18 @@ func TestStaticResourceCatalogWithPostgres(t *testing.T) {
 		require.NoError(t, postgrestest.PurgeTestDocker(pool, container))
 	})
 
+	var switchedInventory atomic.Bool
 	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/groups" {
-			t.Errorf("unexpected discovery request: %s %s", r.Method, r.URL.Path)
-			http.NotFound(w, r)
+		if r.Method == http.MethodGet && r.URL.Path == "/groups" {
+			if switchedInventory.Load() {
+				fmt.Fprint(w, `[{"id":"new","name":"New group"}]`)
+			} else {
+				fmt.Fprint(w, `[{"id":"ops","name":"Operations"}]`)
+			}
 			return
 		}
-		fmt.Fprint(w, `[{"id":"ops","name":"Operations"}]`)
+		t.Errorf("unexpected discovery request: %s %s", r.Method, r.URL.Path)
+		http.NotFound(w, r)
 	}))
 	defer source.Close()
 	resources := resource.NewService(resource.ServiceDeps{Repository: postgres.NewResourceRepository(store.DB()), Logger: logger, AuditLogger: staticResourceTestAudit{}})
@@ -102,6 +109,30 @@ func TestStaticResourceCatalogWithPostgres(t *testing.T) {
 	initial, err := resources.GetOne(ctx, sharedID)
 	require.NoError(t, err)
 	require.Equal(t, map[string]interface{}{"tier": "test", "owners": map[string]interface{}{"primary": "ops"}}, initial.Details)
+
+	for _, operation := range []struct {
+		name string
+		run  func(context.Context, *domain.Provider) error
+	}{
+		{name: "create", run: providers.Create},
+		{name: "update", run: providers.Update},
+	} {
+		t.Run("dry-run "+operation.name, func(t *testing.T) {
+			before, err := resources.GetOne(ctx, sharedID)
+			require.NoError(t, err)
+			preview := v1beta1.NewAdapter().FromProviderConfigProto(&cfg)
+			entry := &preview.Resources[1].StaticResources[0]
+			entry.Name = "Preview membership " + operation.name
+			entry.Details = map[string]interface{}{"tier": "preview"}
+			proposed := &domain.Provider{ID: id, Type: cfg.Type, URN: cfg.Urn, Config: preview}
+			require.NoError(t, operation.run(provider.WithDryRun(ctx), proposed))
+
+			require.Never(t, func() bool {
+				row, err := resources.GetOne(ctx, sharedID)
+				return err != nil || row.Name != before.Name || !reflect.DeepEqual(row.Details, before.Details)
+			}, 500*time.Millisecond, 20*time.Millisecond, "dry run changed the catalog row")
+		})
+	}
 
 	externalDetails := map[string]interface{}{"tier": "external", "region": "shared", "owners": map[string]interface{}{"primary": "ops", "backup": "oncall"}, "settings": map[string]interface{}{"mode": "legacy"}}
 	require.NoError(t, resources.Update(ctx, &domain.Resource{ID: sharedID, Details: externalDetails}))
@@ -159,4 +190,58 @@ func TestStaticResourceCatalogWithPostgres(t *testing.T) {
 	read, err = server.GetProvider(ctx, &pb.GetProviderRequest{Id: id})
 	require.NoError(t, err)
 	require.Equal(t, "portal_user:second", read.GetProvider().GetConfig().GetResources()[1].GetStaticResources()[1].GetUrn())
+
+	// Convert an existing catalog row by declaring its current identity.
+	existing := &domain.Resource{
+		ProviderType: cfg.Type, ProviderURN: cfg.Urn, Type: "portal_user",
+		URN: "portal_user:existing", Name: "Existing membership",
+		Details: map[string]interface{}{
+			"external_id": json.Number("9007199254740993"),
+			"owners":      map[string]interface{}{"backup": "oncall"},
+		},
+	}
+	require.NoError(t, providers.CreateResource(ctx, existing))
+	existingID := existing.ID
+	adoption, err := structpb.NewStruct(map[string]interface{}{"owners": map[string]interface{}{"primary": "ops"}})
+	require.NoError(t, err)
+	cfg.Resources[1].StaticResources[1].Urn = "portal_user:second"
+	cfg.Resources[1].StaticResources = append(cfg.Resources[1].StaticResources, &pb.ProviderConfig_ResourceConfig_StaticResource{
+		Urn: existing.URN, Name: existing.Name, Details: adoption,
+	})
+	_, err = server.UpdateProvider(ctx, &pb.UpdateProviderRequest{Id: id, Config: &cfg})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		row, err := resources.GetOne(ctx, existingID)
+		return err == nil && reflect.DeepEqual(row.Details["owners"], map[string]interface{}{"primary": "ops", "backup": "oncall"})
+	}, 5*time.Second, 20*time.Millisecond)
+
+	adopted, err := resources.GetOne(ctx, existingID)
+	require.NoError(t, err)
+	var exactExternalID string
+	require.NoError(t, store.DB().Raw("SELECT details->>'external_id' FROM resources WHERE id = ?", existingID).Row().Scan(&exactExternalID))
+	require.Equal(t, "9007199254740993", exactExternalID)
+
+	// Remove the entire static type while changing the ordinary group inventory.
+	groupRows, err := resources.Find(ctx, domain.ListResourcesFilter{ProviderType: cfg.Type, ProviderURN: cfg.Urn, ResourceType: "group"})
+	require.NoError(t, err)
+	require.Len(t, groupRows, 1)
+	switchedInventory.Store(true)
+	cfg.Resources = cfg.Resources[:1]
+	_, err = server.UpdateProvider(ctx, &pb.UpdateProviderRequest{Id: id, Config: &cfg})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		row, err := resources.GetOne(ctx, groupRows[0].ID)
+		return err == nil && row.IsDeleted
+	}, 5*time.Second, 20*time.Millisecond)
+	afterDiscovery, err := resources.GetOne(ctx, existingID)
+	require.NoError(t, err)
+	require.False(t, afterDiscovery.IsDeleted)
+	require.Equal(t, adopted.Details, afterDiscovery.Details)
+	shared, err := resources.GetOne(ctx, sharedID)
+	require.NoError(t, err)
+	require.False(t, shared.IsDeleted)
+
+	require.NoError(t, resources.Delete(ctx, existingID))
+	_, err = resources.GetOne(ctx, existingID)
+	require.ErrorIs(t, err, resource.ErrRecordNotFound)
 }

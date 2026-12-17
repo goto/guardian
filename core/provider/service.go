@@ -174,22 +174,20 @@ func (s *Service) Create(ctx context.Context, p *domain.Provider) error {
 	}
 	s.logger.Debug(ctx, "provider config created", "provider_urn", p.URN)
 
-	dryRun := isDryRun(ctx)
-
-	if !dryRun {
-		if err := s.repository.Create(ctx, p); err != nil {
-			return err
-		}
-
-		go func() {
-			ctx := context.WithoutCancel(ctx)
-			if err := s.auditLogger.Log(ctx, AuditKeyCreate, p); err != nil {
-				s.logger.Error(ctx, "failed to record audit log", "error", err)
-			}
-		}()
-	} else {
+	if isDryRun(ctx) {
 		s.logger.Info(ctx, "dry run enabled, skipping provider creation", "provider_urn", p.URN)
+		return nil
 	}
+	if err := s.repository.Create(ctx, p); err != nil {
+		return err
+	}
+
+	go func() {
+		ctx := context.WithoutCancel(ctx)
+		if err := s.auditLogger.Log(ctx, AuditKeyCreate, p); err != nil {
+			s.logger.Error(ctx, "failed to record audit log", "error", err)
+		}
+	}()
 
 	go func() {
 		s.logger.Info(ctx, "post-create resources sync", "provider_urn", p.URN)
@@ -258,22 +256,20 @@ func (s *Service) Update(ctx context.Context, p *domain.Provider) error {
 	}
 	s.logger.Debug(ctx, "provider config created", "provider_urn", p.URN)
 
-	dryRun := isDryRun(ctx)
-
-	if !dryRun {
-		if err := s.repository.Update(ctx, p); err != nil {
-			return err
-		}
-
-		go func() {
-			ctx := context.WithoutCancel(ctx)
-			if err := s.auditLogger.Log(ctx, AuditKeyUpdate, p); err != nil {
-				s.logger.Error(ctx, "failed to record audit log", "error", err)
-			}
-		}()
-	} else {
+	if isDryRun(ctx) {
 		s.logger.Info(ctx, "dry run enabled, skipping provider update", "provider_urn", p.URN)
+		return nil
 	}
+	if err := s.repository.Update(ctx, p); err != nil {
+		return err
+	}
+
+	go func() {
+		ctx := context.WithoutCancel(ctx)
+		if err := s.auditLogger.Log(ctx, AuditKeyUpdate, p); err != nil {
+			s.logger.Error(ctx, "failed to record audit log", "error", err)
+		}
+	}()
 
 	go func() {
 		s.logger.Info(ctx, "post-update resources sync", "provider_urn", p.URN)
@@ -838,7 +834,13 @@ func (s *Service) discoveryChanges(ctx context.Context, config *domain.ProviderC
 	if len(newAndUpdatedResources) == 0 {
 		return nil, nil
 	}
+	discoveryTypes := config.GetResourceTypes()
 	for _, deletedResource := range mapExistingResources {
+		// Discovery can retire missing inventory only for types still configured
+		// for discovery. Removing a type from config leaves its rows for manual cleanup.
+		if !slices.Contains(discoveryTypes, deletedResource.Type) {
+			continue
+		}
 		deletedResource.IsDeleted = true
 		newAndUpdatedResources = append(newAndUpdatedResources, deletedResource)
 		s.logger.Info(ctx, "resource deleted", "resource", deletedResource.GlobalURN)
