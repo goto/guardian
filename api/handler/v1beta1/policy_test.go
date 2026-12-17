@@ -244,7 +244,8 @@ func (s *GrpcHandlersSuite) TestGetPolicy() {
 							Resource: &domain.ResourceIdentifier{
 								ID: "test-resource-id",
 							},
-							Role: "test-role",
+							Role:             "test-role",
+							ReuseActiveGrant: true,
 							Policy: &domain.PolicyConfig{
 								ID:      "test-policy",
 								Version: 1,
@@ -293,7 +294,8 @@ func (s *GrpcHandlersSuite) TestGetPolicy() {
 								Resource: &guardianv1beta1.Policy_Requirement_AdditionalAppeal_ResourceIdentifier{
 									Id: "test-resource-id",
 								},
-								Role: "test-role",
+								Role:             "test-role",
+								ReuseActiveGrant: true,
 								Policy: &guardianv1beta1.PolicyConfig{
 									Id:      "test-policy",
 									Version: 1,

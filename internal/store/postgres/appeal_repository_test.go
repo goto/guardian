@@ -988,6 +988,41 @@ func (s *AppealRepositoryTestSuite) TestUpdate() {
 	})
 }
 
+func (s *AppealRepositoryTestSuite) TestGrantReuseLock() {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	locked, release := make(chan struct{}), make(chan struct{})
+	result := make(chan error, 1)
+	provisioningErr := errors.New("provisioning failed")
+	go func() {
+		result <- s.store.WithGrantReuseLock(ctx, "required-member", func() error {
+			close(locked)
+			select {
+			case <-release:
+				return provisioningErr
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		})
+	}()
+	select {
+	case <-locked:
+	case <-ctx.Done():
+		s.FailNow("timed out acquiring first grant reuse lock")
+	}
+
+	wait, cancelWait := context.WithTimeout(ctx, 250*time.Millisecond)
+	defer cancelWait()
+	err := s.store.WithGrantReuseLock(wait, "required-member", func() error {
+		return errors.New("duplicate grant reuse callback ran")
+	})
+	s.ErrorIs(err, context.DeadlineExceeded)
+	close(release)
+	s.ErrorIs(<-result, provisioningErr)
+	s.NoError(s.store.WithGrantReuseLock(ctx, "required-member", func() error { return nil }))
+}
+
 func TestAppealRepository(t *testing.T) {
 	if testing.Short() {
 		t.Skip()

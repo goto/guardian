@@ -16,6 +16,7 @@ import (
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/goto/guardian/internal/store"
 	auditrepo "github.com/goto/salt/audit/repositories"
+	"github.com/jackc/pgx/v5"
 	pg "gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
@@ -77,6 +78,26 @@ func NewStore(c *store.Config) (*Store, error) {
 
 func (s *Store) DB() *gorm.DB {
 	return s.db
+}
+
+func (s *Store) WithGrantReuseLock(ctx context.Context, key string, run func() error) error {
+	// A dedicated session holds the lock while the child appeal uses the normal pool.
+	conn, err := pgx.Connect(ctx, toConnectionString(s.config))
+	if err != nil {
+		return fmt.Errorf("opening grant reuse lock connection: %w", err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("starting grant reuse lock transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", key); err != nil {
+		return fmt.Errorf("acquiring grant reuse lock: %w", err)
+	}
+	return run()
 }
 
 func (s *Store) Migrate() error {
