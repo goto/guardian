@@ -874,6 +874,37 @@ func TestProvider_GetClient(t *testing.T) {
 	}
 }
 
+func TestProviderRefreshesClientWhenStaticResourcesAreConfigured(t *testing.T) {
+	p := NewProvider("custom_http", log.NewNoop())
+	cfg := &domain.ProviderConfig{URN: "example"}
+	configure := func(path string) {
+		cfg.Credentials = Credentials{
+			BaseURL: "https://example.test",
+			ResourceRoutes: map[string]ResourceTypeConfiguration{
+				"workspace": {API: APIConfiguration{Grant: APIEndpoint{Method: "POST", Path: path}}},
+			},
+		}
+	}
+	configure("/old")
+	first, err := p.getClient(cfg)
+	require.NoError(t, err)
+	configure("/new")
+	legacy, err := p.getClient(cfg)
+	require.NoError(t, err)
+	require.Same(t, first, legacy)
+
+	cfg.Resources = []*domain.ResourceConfig{
+		{Type: "workspace", StaticResources: []domain.StaticResourceConfig{{URN: "workspace:shared", Name: "Shared"}}},
+	}
+	second, err := p.getClient(cfg)
+	require.NoError(t, err)
+	require.NotSame(t, first, second)
+	require.Equal(t, "/new", second.(*Client).config.ResourceTypes["workspace"].API.Grant.Path)
+	again, err := p.getClient(cfg)
+	require.NoError(t, err)
+	require.Same(t, second, again)
+}
+
 func TestProvider_AllowsAnyAccountType(t *testing.T) {
 	// the plugin templates the account id into the outgoing request without interpreting it, so a
 	// provider config decides which account types are meaningful for its target API

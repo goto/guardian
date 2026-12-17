@@ -461,6 +461,21 @@ func (s *ResourceRepositoryTestSuite) TestBulkUpsert() {
 		s.Nil(err)
 	})
 
+	s.Run("preserves the result order when a discovery batch contains duplicate keys", func() {
+		first := &domain.Resource{
+			ProviderType: s.dummyProvider.Type, ProviderURN: s.dummyProvider.URN,
+			Type: "resource_type", URN: "duplicate", Name: "First",
+		}
+		last := *first
+		last.Name = "Last"
+		ctx := context.Background()
+
+		s.Require().NoError(s.repository.BulkUpsert(ctx, []*domain.Resource{first, &last}))
+		s.NotEmpty(first.ID)
+		s.Equal("Last", first.Name)
+		s.Empty(last.ID)
+	})
+
 	s.Run("should return error if resources is invalid", func() {
 		invalidResources := []*domain.Resource{
 			{

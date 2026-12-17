@@ -1,12 +1,17 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/google/uuid"
+	"gorm.io/datatypes"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/goto/guardian/core/resource"
 	"github.com/goto/guardian/domain"
@@ -253,56 +258,119 @@ func (r *ResourceRepository) Create(ctx context.Context, resource *domain.Resour
 
 // BulkUpsert inserts records if the records are not exist, or updates the records if they are already exist
 func (r *ResourceRepository) BulkUpsert(ctx context.Context, resources []*domain.Resource) error {
-	var models []*model.Resource
-	for _, r := range resources {
-		m := new(model.Resource)
-		if err := m.FromDomain(r); err != nil {
+	return r.SyncCatalog(ctx, resources, nil)
+}
+
+// SyncCatalog commits discovered and declared resources together. Static
+// declarations set only the details they explicitly supply.
+func (r *ResourceRepository) SyncCatalog(ctx context.Context, discovered, declared []*domain.Resource) error {
+	if len(discovered)+len(declared) == 0 {
+		return nil
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := upsertResourceBatch(tx, discovered, nil); err != nil {
 			return err
 		}
-
-		models = append(models, m)
-	}
-
-	if len(models) > 0 {
-		// Deduplicate by the ON CONFLICT key (provider_type, provider_urn, type, urn).
-		// PostgreSQL rejects an INSERT ... ON CONFLICT DO UPDATE that affects the same
-		// row twice in one statement (SQLSTATE 21000). Keep the last occurrence so that
-		// later entries override earlier ones, matching upsert semantics.
-		type conflictKey struct{ providerType, providerURN, resType, urn string }
-		seen := make(map[conflictKey]int, len(models))
-		deduped := make([]*model.Resource, 0, len(models))
-		for _, m := range models {
-			key := conflictKey{m.ProviderType, m.ProviderURN, m.Type, m.URN}
-			if idx, ok := seen[key]; ok {
-				deduped[idx] = m
-			} else {
-				seen[key] = len(deduped)
-				deduped = append(deduped, m)
-			}
+		if len(declared) == 0 {
+			return nil
 		}
-		models = deduped
 
-		return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			// upsert clause is moved to model.Resource.BeforeCreate() (gorm's hook) to apply the same for associations (model.Resource.Children)
-			if err := r.db.
-				Session(&gorm.Session{CreateBatchSize: 1000}).
-				Create(models).Error; err != nil {
+		// Use the declaration's details on insert. On conflict, return the
+		// locked row's current details for the patch below.
+		staticTx := tx.Session(&gorm.Session{SkipHooks: true}).
+			Select("ProviderType", "ProviderURN", "Type", "URN", "Name", "GlobalURN", "Details", "IsDeleted", "CreatedAt", "UpdatedAt").
+			Clauses(clause.OnConflict{
+				Columns: []clause.Column{{Name: "provider_type"}, {Name: "provider_urn"}, {Name: "type"}, {Name: "urn"}},
+				DoUpdates: append(clause.AssignmentColumns([]string{"name", "updated_at", "is_deleted"}),
+					clause.Assignment{Column: clause.Column{Name: "global_urn"}, Value: gorm.Expr("COALESCE(NULLIF(resources.global_urn, ''), EXCLUDED.global_urn)")}),
+			}, clause.Returning{Columns: []clause.Column{{Name: "id"}, {Name: "global_urn"}, {Name: "details"}}})
+		return upsertResourceBatch(staticTx, declared, func(row *model.Resource, entry *domain.Resource) error {
+			if len(entry.Details) == 0 {
+				return nil
+			}
+			current, err := decodeResourceDetails(row.Details)
+			if err != nil {
 				return err
 			}
-
-			for i, m := range models {
-				r, err := m.ToDomain()
-				if err != nil {
-					return err
-				}
-				*resources[i] = *r
+			details := domain.PatchResourceDetails(current, entry.Details)
+			if reflect.DeepEqual(current, details) {
+				return nil
 			}
-
+			encoded, err := json.Marshal(details)
+			if err != nil {
+				return err
+			}
+			if err := tx.Model(&model.Resource{}).Where("id = ?", row.ID).
+				UpdateColumn("details", datatypes.JSON(encoded)).Error; err != nil {
+				return err
+			}
+			row.Details = datatypes.JSON(encoded)
 			return nil
 		})
+	})
+}
+
+func upsertResourceBatch(tx *gorm.DB, resources []*domain.Resource, afterWrite func(*model.Resource, *domain.Resource) error) error {
+	if len(resources) == 0 {
+		return nil
+	}
+	// Deduplicate by the ON CONFLICT key (provider_type, provider_urn, type, urn).
+	// PostgreSQL rejects an INSERT ... ON CONFLICT DO UPDATE that affects the same
+	// row twice in one statement (SQLSTATE 21000). Keep the last occurrence so that
+	// later entries override earlier ones, matching upsert semantics.
+	type conflictKey struct{ providerType, providerURN, resType, urn string }
+	seen := make(map[conflictKey]int, len(resources))
+	models := make([]*model.Resource, 0, len(resources))
+	targets := make([]*domain.Resource, 0, len(resources))
+	for _, resource := range resources {
+		m := new(model.Resource)
+		if err := m.FromDomain(resource); err != nil {
+			return err
+		}
+		key := conflictKey{m.ProviderType, m.ProviderURN, m.Type, m.URN}
+		if idx, ok := seen[key]; ok {
+			models[idx] = m
+			targets[idx] = resource
+		} else {
+			seen[key] = len(models)
+			models = append(models, m)
+			targets = append(targets, resource)
+		}
 	}
 
+	if err := tx.Session(&gorm.Session{CreateBatchSize: 1000}).Create(models).Error; err != nil {
+		return err
+	}
+	if afterWrite == nil {
+		// Keep the existing discovery bulk-upsert writeback order.
+		targets = resources
+	}
+	for i, m := range models {
+		if afterWrite != nil {
+			if err := afterWrite(m, targets[i]); err != nil {
+				return err
+			}
+		}
+		row, err := m.ToDomain()
+		if err != nil {
+			return err
+		}
+		*targets[i] = *row
+	}
 	return nil
+}
+
+// Keep stored JSON numbers exact while merging a patch. The ordinary read path
+// still returns the same types expected by provider plugins and API clients.
+func decodeResourceDetails(data datatypes.JSON) (map[string]interface{}, error) {
+	if len(data) == 0 {
+		return nil, nil
+	}
+	var details map[string]interface{}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	err := decoder.Decode(&details)
+	return details, err
 }
 
 // Update record by ID

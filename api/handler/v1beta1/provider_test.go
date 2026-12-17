@@ -15,6 +15,26 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
+func (s *GrpcHandlersSuite) TestUpdateProviderValidationStatus() {
+	for _, tc := range []struct {
+		name string
+		err  error
+		code codes.Code
+	}{
+		{"legacy config", provider.ErrInvalidProviderConfig, codes.Internal},
+		{"static declaration", provider.ErrInvalidStaticResourceConfig, codes.InvalidArgument},
+	} {
+		s.Run(tc.name, func() {
+			s.setup()
+			s.providerService.EXPECT().Update(mock.Anything, mock.Anything).Return(tc.err).Once()
+			_, err := s.grpcServer.UpdateProvider(context.Background(), &guardianv1beta1.UpdateProviderRequest{
+				Id: "provider-id", Config: &guardianv1beta1.ProviderConfig{Type: "custom_http", Urn: "example"},
+			})
+			s.Equal(tc.code, status.Code(err))
+		})
+	}
+}
+
 func (s *GrpcHandlersSuite) TestListProvider() {
 	s.Run("should return list of providers on success", func() {
 		s.setup()

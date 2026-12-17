@@ -3,6 +3,8 @@ package custom_http
 import (
 	"context"
 	"fmt"
+	"reflect"
+	"sync"
 
 	pv "github.com/goto/guardian/core/provider"
 	"github.com/goto/guardian/domain"
@@ -15,6 +17,7 @@ type Provider struct {
 	pv.PermissionManager
 
 	typeName string
+	clientMu sync.Mutex
 	Clients  map[string]HTTPClient
 	logger   log.Logger
 }
@@ -187,13 +190,22 @@ func (p *Provider) ValidateResourceDetails(_ context.Context, _ *domain.Resource
 }
 
 func (p *Provider) getClient(pc *domain.ProviderConfig) (HTTPClient, error) {
-	if client, exists := p.Clients[pc.URN]; exists {
-		return client, nil
+	p.clientMu.Lock()
+	defer p.clientMu.Unlock()
+	cached := p.Clients[pc.URN]
+	if cached != nil && !pc.HasStaticResources() {
+		return cached, nil
 	}
 
 	var creds Credentials
 	if err := mapstructure.Decode(pc.Credentials, &creds); err != nil {
 		return nil, fmt.Errorf("invalid credentials: %w", err)
+	}
+	if cached != nil {
+		// Adding a static type to an existing provider may add a new grant route.
+		if client, built := cached.(*Client); !built || reflect.DeepEqual(client.credentials, creds) {
+			return cached, nil
+		}
 	}
 
 	// Create configuration from credentials resource routes

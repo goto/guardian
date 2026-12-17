@@ -544,6 +544,8 @@ func (s *GrpcHandlersSuite) TestCreatePolicy() {
 				},
 			},
 		}
+		const childRequestor = "guardian@example.test"
+		expectedPolicy.Requirements[0].Appeals[0].CreatedBy = childRequestor
 		expectedVersion := uint(1)
 		expectedIAMConfig, err := structpb.NewValue(expectedPolicy.IAM.Config)
 		s.Require().NoError(err)
@@ -695,6 +697,8 @@ func (s *GrpcHandlersSuite) TestCreatePolicy() {
 				},
 			},
 		}
+		req.Policy.Requirements[0].Appeals[0].CreatedBy = childRequestor
+		expectedResponse.Policy.Requirements[0].Appeals[0].CreatedBy = childRequestor
 		res, err := s.grpcServer.CreatePolicy(context.Background(), req)
 
 		s.NoError(err)

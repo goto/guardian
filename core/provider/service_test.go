@@ -148,13 +148,6 @@ func (s *ServiceTestSuite) TestCreate() {
 			s.mockProvider.On("GetAccountTypes").Return([]string{"user"}).Once()
 			s.mockProvider.On("CreateConfig", mock.Anything).Return(nil).Once()
 
-			expectedResources := []*domain.Resource{}
-			s.mockResourceService.On("Find", mock.Anything, domain.ListResourcesFilter{
-				ProviderType: p.Type,
-				ProviderURN:  p.URN,
-			}).Return([]*domain.Resource{}, nil).Once()
-			s.mockProvider.On("GetResources", mockCtx, p.Config).Return(expectedResources, nil).Once()
-
 			ctx := provider.WithDryRun(context.Background())
 
 			actualError := s.service.Create(ctx, p)
@@ -414,13 +407,6 @@ func (s *ServiceTestSuite) TestUpdate() {
 			s.mockProvider.On("CreateConfig", mock.Anything).Return(nil).Once()
 
 			ctx := provider.WithDryRun(context.Background())
-
-			expectedResources := []*domain.Resource{}
-			s.mockResourceService.On("Find", mock.Anything, domain.ListResourcesFilter{
-				ProviderType: p.Type,
-				ProviderURN:  p.URN,
-			}).Return([]*domain.Resource{}, nil).Once()
-			s.mockProvider.On("GetResources", mockCtx, p.Config).Return(expectedResources, nil).Once()
 
 			actualError := s.service.Update(ctx, p)
 

@@ -159,17 +159,16 @@ func (c *Config) validateProviderConfig() error {
 			return fmt.Errorf("missing configuration for resource type: %s", resource.Type)
 		}
 
-		// Validate required mapping fields
-		if resourceConfig.ResourceMapping.ID == "" || resourceConfig.ResourceMapping.Name == "" {
-			return fmt.Errorf("mapping fields (id, name) are required for resource type: %s", resource.Type)
-		}
-
-		// Validate API endpoints
-		if resourceConfig.API.Resources.Path == "" || resourceConfig.API.Resources.Method == "" {
-			return fmt.Errorf("resources API endpoint (path, method) is required for resource type: %s", resource.Type)
-		}
-		if !validMethods[resourceConfig.API.Resources.Method] {
-			return fmt.Errorf("invalid method %q for resources API endpoint in resource type %s, must be one of: GET, POST, PUT, DELETE, PATCH", resourceConfig.API.Resources.Method, resource.Type)
+		if len(resource.StaticResources) == 0 {
+			if resourceConfig.ResourceMapping.ID == "" || resourceConfig.ResourceMapping.Name == "" {
+				return fmt.Errorf("mapping fields (id, name) are required for resource type: %s", resource.Type)
+			}
+			if resourceConfig.API.Resources.Path == "" || resourceConfig.API.Resources.Method == "" {
+				return fmt.Errorf("resources API endpoint (path, method) is required for resource type: %s", resource.Type)
+			}
+			if !validMethods[resourceConfig.API.Resources.Method] {
+				return fmt.Errorf("invalid method %q for resources API endpoint in resource type %s, must be one of: GET, POST, PUT, DELETE, PATCH", resourceConfig.API.Resources.Method, resource.Type)
+			}
 		}
 
 		if resourceConfig.API.Grant.Path == "" || resourceConfig.API.Grant.Method == "" {

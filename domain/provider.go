@@ -50,16 +50,26 @@ func (r Role) GetOrderedPermissions() []string {
 
 // PolicyConfig is the configuration that defines which policy is being used in the provider
 type PolicyConfig struct {
-	ID      string `json:"id" yaml:"id" validate:"required"`
-	Version int    `json:"version" yaml:"version" validate:"required"`
+	ID string `json:"id" yaml:"id" validate:"required"`
+	// A zero or omitted version selects the latest version of the named policy.
+	Version int `json:"version" yaml:"version" validate:"gte=0"`
 }
 
 // ResourceConfig is the configuration for a resource type within a provider
 type ResourceConfig struct {
-	Type   string        `json:"type" yaml:"type" validate:"required"`
-	Filter string        `json:"filter" yaml:"filter"`
-	Policy *PolicyConfig `json:"policy" yaml:"policy"`
-	Roles  []*Role       `json:"roles" yaml:"roles" validate:"required"`
+	Type            string                 `json:"type" yaml:"type" validate:"required"`
+	Filter          string                 `json:"filter" yaml:"filter"`
+	Policy          *PolicyConfig          `json:"policy" yaml:"policy"`
+	Roles           []*Role                `json:"roles" yaml:"roles" validate:"required"`
+	StaticResources []StaticResourceConfig `json:"static_resources,omitempty" yaml:"static_resources,omitempty"`
+}
+
+// StaticResourceConfig declares a catalog entry. The provider and resource type
+// come from the enclosing configuration; the URN identifies the entry on reapply.
+type StaticResourceConfig struct {
+	URN     string                 `json:"urn" yaml:"urn"`
+	Name    string                 `json:"name" yaml:"name"`
+	Details map[string]interface{} `json:"details,omitempty" yaml:"details,omitempty"`
 }
 
 // AppealConfig is the policy configuration of the appeal
@@ -93,6 +103,18 @@ func (pc ProviderConfig) GetResourceTypes() (resourceTypes []string) {
 		resourceTypes = append(resourceTypes, rc.Type)
 	}
 	return
+}
+
+func (pc *ProviderConfig) HasStaticResources() bool {
+	if pc == nil {
+		return false
+	}
+	for _, rc := range pc.Resources {
+		if rc != nil && len(rc.StaticResources) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (pc ProviderConfig) GetParameterKeys() (keys []string) {

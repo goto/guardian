@@ -5426,6 +5426,13 @@
         },
         "filter": {
           "type": "string"
+        },
+        "staticResources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/ResourceConfigStaticResource"
+          }
         }
       }
     },
@@ -5446,6 +5453,10 @@
         },
         "accountType": {
           "type": "string"
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "An empty value uses the parent appeal's requestor."
         }
       }
     },
@@ -5496,6 +5507,20 @@
         },
         "expression": {
           "type": "string"
+        }
+      }
+    },
+    "ResourceConfigStaticResource": {
+      "type": "object",
+      "properties": {
+        "urn": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "details": {
+          "type": "object"
         }
       }
     },
@@ -5632,7 +5657,7 @@
         "NULL_VALUE"
       ],
       "default": "NULL_VALUE",
-      "description": "`NullValue` is a singleton enumeration to represent the null value for the\n`Value` type union.\n\n The JSON representation for `NullValue` is JSON `null`.\n\n - NULL_VALUE: Null value."
+      "description": "`NullValue` is a singleton enumeration to represent the null value for the\n`Value` type union.\n\nThe JSON representation for `NullValue` is JSON `null`.\n\n - NULL_VALUE: Null value."
     },
     "rpcStatus": {
       "type": "object",

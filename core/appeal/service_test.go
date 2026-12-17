@@ -3064,17 +3064,19 @@ func (s *ServiceTestSuite) TestCreate() {
 		h.assertExpectations(s.T())
 	})
 
-	s.Run("additional appeal creation", func() {
-		s.Run("should use the overridding policy", func() {
+	s.Run("policy selection when the appeal names a policy", func() {
+		testNamedPolicy := func(additional bool, requested, resolved uint) {
 			h := newServiceTestHelper()
+			const namedPolicyID = "test-policy"
+			const providerPolicyID = "test-dummy-policy"
 			input := &domain.Appeal{
 				ResourceID:    uuid.New().String(),
 				AccountID:     "user@example.com",
 				AccountType:   domain.DefaultAppealAccountType,
 				CreatedBy:     "user@example.com",
 				Role:          "test-role",
-				PolicyID:      "test-policy",
-				PolicyVersion: 99,
+				PolicyID:      namedPolicyID,
+				PolicyVersion: requested,
 			}
 			dummyResource := &domain.Resource{
 				ID:           input.ResourceID,
@@ -3097,7 +3099,7 @@ func (s *ServiceTestSuite) TestCreate() {
 						{
 							Type: dummyResource.Type,
 							Policy: &domain.PolicyConfig{
-								ID:      "test-dummy-policy",
+								ID:      providerPolicyID,
 								Version: 1,
 							},
 							Roles: []*domain.Role{
@@ -3113,13 +3115,9 @@ func (s *ServiceTestSuite) TestCreate() {
 					},
 				},
 			}
-			dummyPolicy := &domain.Policy{
-				ID:      "test-dummy-policy",
-				Version: 1,
-			}
-			overriddingPolicy := &domain.Policy{
-				ID:      input.PolicyID,
-				Version: input.PolicyVersion,
+			resolvedPolicy := &domain.Policy{
+				ID:      namedPolicyID,
+				Version: resolved,
 				Steps: []*domain.Step{
 					{
 						Name:      "test-approval",
@@ -3131,9 +3129,6 @@ func (s *ServiceTestSuite) TestCreate() {
 
 			h.mockResourceService.EXPECT().Find(mock.Anything, mock.Anything).Return([]*domain.Resource{dummyResource}, nil).Once()
 			h.mockProviderService.EXPECT().Find(mock.Anything, mock.Anything).Return([]*domain.Provider{dummyProvider}, nil).Once()
-			// Fully-explicit additional-appeal batches resolve the policy via GetOne and
-			// no longer load the entire policies table, so policyService.Find is not called.
-			_ = dummyPolicy
 			h.mockRepository.EXPECT().
 				Find(h.ctxMatcher, mock.Anything).
 				Return([]*domain.Appeal{}, nil).Once()
@@ -3153,9 +3148,16 @@ func (s *ServiceTestSuite) TestCreate() {
 				Return(false).Once()
 			h.mockGrantService.EXPECT().List(mock.Anything, mock.Anything).Return([]domain.Grant{}, nil).Once()
 			h.mockGrantService.EXPECT().Prepare(mock.Anything, mock.Anything).Return(&domain.Grant{}, nil).Once()
-			// GetOne is now called both to resolve the explicit fan-out policy and again
-			// in the grant path (the second call is served from the immutable cache).
-			h.mockPolicyService.EXPECT().GetOne(mock.Anything, input.PolicyID, input.PolicyVersion).Return(overriddingPolicy, nil).Times(2)
+			var options []appeal.CreateAppealOption
+			if additional {
+				options = append(options, appeal.CreateWithAdditionalAppeal())
+				h.mockPolicyService.EXPECT().GetOne(mock.Anything, namedPolicyID, requested).Return(resolvedPolicy, nil).Once()
+			} else {
+				resolvedPolicy.ID = providerPolicyID
+				h.mockPolicyService.EXPECT().Find(mock.Anything, domain.ListPoliciesFilter{LatestOnly: true}).Return([]*domain.Policy{resolvedPolicy}, nil).Once()
+			}
+			// Granting uses the concrete version recorded when the appeal was created.
+			h.mockPolicyService.EXPECT().GetOne(mock.Anything, resolvedPolicy.ID, resolved).Return(resolvedPolicy, nil).Once()
 			h.mockProviderService.EXPECT().GetDependencyGrants(mock.Anything, mock.AnythingOfType("domain.Grant")).Return(nil, nil).Once()
 			h.mockProviderService.EXPECT().GrantAccess(mock.Anything, mock.Anything).Return(nil).Once()
 			h.mockRepository.EXPECT().
@@ -3165,14 +3167,25 @@ func (s *ServiceTestSuite) TestCreate() {
 					s.NotNil(a.Grant, "Grant should be set before UpdateByID is called")
 				}).Once()
 
-			err := h.service.Create(context.Background(), []*domain.Appeal{input}, appeal.CreateWithAdditionalAppeal())
+			err := h.service.Create(context.Background(), []*domain.Appeal{input}, options...)
 
 			s.NoError(err)
+			s.Equal(resolvedPolicy.ID, input.PolicyID)
+			s.Equal(resolved, input.PolicyVersion)
 			s.Equal("test-approval", input.Approvals[0].Name)
 			s.Equal(expectedPermissions, input.Permissions)
 
 			time.Sleep(time.Millisecond)
 			h.assertExpectations(s.T())
+		}
+		s.Run("uses the pinned version of a named child policy", func() {
+			testNamedPolicy(true, 99, 99)
+		})
+		s.Run("uses the latest version of a named child policy when version is omitted", func() {
+			testNamedPolicy(true, 0, 100)
+		})
+		s.Run("uses the provider policy for an ordinary appeal", func() {
+			testNamedPolicy(false, 0, 1)
 		})
 	})
 }
@@ -3466,6 +3479,20 @@ func (s *ServiceTestSuite) TestCreate__WithExistingAppealAndWithAutoApprovalStep
 }
 
 func (s *ServiceTestSuite) TestCreate__WithAdditionalAppeals() {
+	for _, tc := range []struct {
+		name, createdBy, expected string
+	}{
+		{name: "inherit parent requestor", expected: "user@example.com"},
+		{name: "inherit parent requestor for blank override", createdBy: "  ", expected: "user@example.com"},
+		{name: "override child requestor", createdBy: " guardian@example.test ", expected: "guardian@example.test"},
+	} {
+		s.Run(tc.name, func() {
+			s.checkAdditionalAppealRequestor(tc.createdBy, tc.expected)
+		})
+	}
+}
+
+func (s *ServiceTestSuite) checkAdditionalAppealRequestor(createdBy, expected string) {
 	h := newServiceTestHelper()
 	providerType := "test-provider-type"
 	providerURN := "test-provider-urn"
@@ -3495,6 +3522,9 @@ func (s *ServiceTestSuite) TestCreate__WithAdditionalAppeals() {
 		{
 			ID:      "test-policy-id-1",
 			Version: 1,
+			AppealConfig: &domain.PolicyAppealConfig{
+				AllowOnBehalf: true,
+			},
 			Steps: []*domain.Step{
 				{
 					Name:      "test-step-1",
@@ -3509,8 +3539,9 @@ func (s *ServiceTestSuite) TestCreate__WithAdditionalAppeals() {
 					},
 					Appeals: []*domain.AdditionalAppeal{
 						{
-							Resource: targetResource,
-							Role:     targetRole,
+							Resource:  targetResource,
+							Role:      targetRole,
+							CreatedBy: createdBy,
 						},
 					},
 				},
@@ -3638,6 +3669,8 @@ func (s *ServiceTestSuite) TestCreate__WithAdditionalAppeals() {
 		appeals := args.Get(1).([]*domain.Appeal)
 		appeal := appeals[0]
 		s.Equal(targetResource.ID, appeal.Resource.ID)
+		s.Equal(expected, appeal.CreatedBy)
+		s.Equal(appealsPayload[0].AccountID, appeal.AccountID)
 	})
 	// UpdateByID is called for auto-approved additional appeals to update grant information
 	h.mockRepository.EXPECT().
@@ -3660,6 +3693,7 @@ func (s *ServiceTestSuite) TestCreate__WithAdditionalAppeals() {
 		appeals := args.Get(1).([]*domain.Appeal)
 		appeal := appeals[0]
 		s.Equal(appealsPayload[0].Resource.ID, appeal.Resource.ID)
+		s.Equal("user@example.com", appeal.CreatedBy)
 	})
 	h.mockRepository.EXPECT().
 		UpdateByID(h.ctxMatcher, mock.AnythingOfType("*domain.Appeal")).
